@@ -1,0 +1,49 @@
+name: build
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - name: checkout
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: setup xmake
+        uses: xmake-io/github-action-setup-xmake@v1
+        with:
+          xmake-version: "latest"
+
+      - name: config
+        run: xmake config -y --mode=releasedbg --toolchain=msvc
+
+      - name: build
+        run: xmake build -y -vD StarPhoneReader
+
+      - name: test
+        shell: pwsh
+        run: |
+          xmake build -y ReaderTest
+          $exe = Get-ChildItem build -Recurse -Filter ReaderTest.exe | Select-Object -First 1
+          & $exe.FullName "$pwd/test/data" "$env:RUNNER_TEMP/reader-scratch"
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+
+      - name: package
+        shell: pwsh
+        run: |
+          $root = "out/Data/SFSE/Plugins"
+          New-Item -ItemType Directory -Force "$root/StarPhoneReader/books" | Out-Null
+          Get-ChildItem build -Recurse -Include StarPhoneReader.dll,StarPhoneReader.pdb | Copy-Item -Destination $root
+          Copy-Item test/data/Kurzgeschichte.epub,test/data/Gutenberg-Probe.txt,test/data/Gutenberg-Probe.png -Destination "$root/StarPhoneReader/books"
+          Get-ChildItem -Recurse out
+
+      - name: upload
+        uses: actions/upload-artifact@v4
+        with:
+          name: StarPhoneReader
+          path: out

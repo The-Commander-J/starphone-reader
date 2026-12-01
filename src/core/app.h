@@ -1,0 +1,175 @@
+// The eBook reader app: library, book page, table of contents, reading view, bookmarks, settings and the books the
+// player carries in the game. It talks to the phone only through Host, so the tests can drive it without the game.
+//
+// Threads: every App function runs under the caller's lock (the plugin holds one mutex for events and job results).
+// Slow work (scanning the folder, opening a book, decoding a cover) is handed to Host::Post as a Job: its outer
+// function runs on a worker without the lock and must not touch the App; the function it returns runs under the lock.
+#pragma once
+
+#include "core/book.h"
+#include "core/image.h"
+
+#include <cstdint>
+#include <functional>
+#include <memory>
+#include <string>
+#include <vector>
+
+namespace Reader
+{
+	inline constexpr const char* kAppId = "commanderj.reader";
+	inline constexpr const char* kVersion = "0.1.0";
+
+	// the phone's event numbers (StarPhoneAPI.h)
+	enum EventType { kOpen = 1, kClose = 2, kLink = 3, kKey = 4, kLanguage = 5, kPhone = 6, kText = 7, kDialog = 8, kTimer = 9, kFetch = 10 };
+	enum KeyCode { kUp = 1, kDown = 2, kLeft = 3, kRight = 4, kEnter = 5, kBack = 6 };
+
+	struct Event
+	{
+		int         type = 0;
+		std::string target;
+		int         key = 0;
+		int         value = 0;
+		std::string text;
+	};
+
+	using Job = std::function<std::function<void()>()>;
+
+	class Host
+	{
+	public:
+		virtual ~Host() = default;
+		virtual void    SetPage(const std::string& a_json) = 0;
+		virtual void    SetImage(const std::string& a_name, const Image* a_image) = 0;  // nullptr removes it
+		virtual bool    StoreGet(const std::string& a_key, std::string& a_value) = 0;
+		virtual void    StoreSet(const std::string& a_key, const std::string* a_value) = 0;  // nullptr removes it
+		virtual void    SetWidget(const std::string& a_text) = 0;
+		virtual void    Fetch(const std::string& a_key, const std::string& a_tag) = 0;
+		virtual void    Dialog(const std::string& a_tag, const std::string& a_title, const std::string& a_text, const std::string& a_button0,
+			   const std::string& a_button1) = 0;
+		virtual void    Sound(const std::string& a_name) = 0;
+		virtual bool    PreferGerman() = 0;  // for the "automatic" language setting
+		virtual int64_t Now() = 0;           // seconds since 1970
+		virtual void    Post(Job a_job) = 0;
+		virtual void    Log(const std::string& a_text) = 0;
+	};
+
+	struct LibraryEntry
+	{
+		std::string path;  // absolute, UTF-8
+		std::string rel;   // relative to the books folder with '/', e.g. "Sci-Fi/Dune.epub"
+		std::string key;   // stable id for saved values: hash of rel
+		BookMeta    meta;  // coverBytes left empty
+		int         para = 0;
+		double      fraction = 0.0;
+		int64_t     lastRead = 0;
+	};
+
+	struct Settings
+	{
+		int  size = 1;      // 0 small, 1 normal, 2 large, 3 extra large
+		int  language = 0;  // 0 automatic, 1 German, 2 English
+		int  sort = 0;      // 0 recently read, 1 title, 2 author
+		bool widget = true;
+		bool solnet = true;
+
+		std::string Save() const;
+		void        Load(const std::string& a_text);
+	};
+
+	// first paragraph of each page for a text size (pages hold about a fixed number of characters and never run over
+	// a chapter start)
+	std::vector<int> Paginate(const Book& a_book, int a_size);
+
+	class App
+	{
+	public:
+		// a_booksDir: the folder with the books; a_solnetFile: the SolNet site file to write ("" = never)
+		App(Host& a_host, std::string a_booksDir, std::string a_solnetFile);
+
+		// after registering: loads the settings and starts the first scan
+		void Start();
+
+		// a phone event; the return value is the answer for kKey (1 = used)
+		int OnEvent(const Event& a_event);
+
+		// for tests and the log
+		enum class View { kLibrary, kInfo, kToc, kRead, kMenu, kMarks, kSettings, kGame, kLoading, kMessage };
+		View                              CurrentView() const { return m_view; }
+		const std::vector<LibraryEntry>&  Library() const { return m_lib; }
+		const std::shared_ptr<Book>&      CurrentBook() const { return m_book; }
+		int                               CurrentPage() const { return m_page; }
+		int                               PageCount() const { return int(m_pages.size()); }
+		const Settings&                   CurrentSettings() const { return m_settings; }
+
+		// the SolNet site JSON for a library (public for the tests)
+		static std::string SolNetSite(const std::vector<LibraryEntry>& a_lib);
+
+	private:
+		std::string T(const char* a_de, const char* a_en) const;
+		bool        German() const;
+
+		void Show(const char* a_anim = "");
+		void Go(View a_view, const char* a_anim);
+
+		std::string LibraryPage() const;
+		std::string InfoPage() const;
+		std::string TocPage() const;
+		std::string ReadPage() const;
+		std::string MenuPage() const;
+		std::string MarksPage() const;
+		std::string SettingsPage() const;
+		std::string GamePage() const;
+		std::string LoadingPage() const;
+		std::string MessagePage() const;
+
+		void Scan();
+		void SortLibrary();
+		void LoadProgress(LibraryEntry& a_entry);
+		void UpdateWidget();
+		void SaveSettings();
+
+		LibraryEntry* Entry(const std::string& a_key);
+		void          ShowInfo(const std::string& a_key, const char* a_anim);
+		void          OpenBook(const std::string& a_key, View a_then, int a_para);
+		void          OpenDeepLink(const std::string& a_path);
+		void          InstallBook(std::shared_ptr<Book> a_book, const std::string& a_storeKey, int a_para);
+		void          GoToPara(int a_para, const char* a_anim);
+		void          TurnPage(int a_delta);
+		void          SaveProgress();
+		void          LoadMarks();
+		void          SaveMarks();
+		std::string   ChapterTitle(int a_para) const;
+		std::string   Percent(double a_fraction) const;
+		void          Fail(const std::string& a_text);
+
+		Host&       m_host;
+		std::string m_booksDir, m_solnetFile;
+		Settings    m_settings;
+
+		View m_view = View::kLibrary;
+		View m_tocBack = View::kInfo;     // where Back leaves the table of contents / bookmarks
+		View m_readBack = View::kInfo;    // where Back leaves the reading view
+		bool m_settingsFromSystem = false;
+
+		std::vector<LibraryEntry> m_lib;
+		bool                      m_scanning = false, m_scanned = false;
+		std::string               m_pendingDeepLink;
+		std::string               m_selKey;    // the library entry of the book page
+		std::string               m_coverKey;  // the cover picture given for the book page
+
+		std::shared_ptr<Book> m_book;
+		std::string           m_bookStoreKey;  // "p:<key>" / "m:<key>" suffix; "g<form id>" for game books
+		std::string           m_bookEntryKey;  // library key, "" for game books
+		std::vector<int>      m_pages;
+		int                   m_page = 0;
+		std::vector<int>      m_marks;
+		uint32_t              m_loadGen = 0;
+		std::string           m_loadingTitle;
+		std::string           m_message;
+
+		std::vector<std::pair<std::string, std::string>> m_gameBooks;  // (form id, name)
+		int                                              m_gameState = 0;  // 0 not asked, 1 asking, 2 got, 3 failed
+		std::string                                      m_gameError;
+	};
+}

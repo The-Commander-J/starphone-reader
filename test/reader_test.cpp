@@ -1,0 +1,414 @@
+// Tests for the reader core: book loading (EPUB 2 / 3, TXT), pages, and the app driven through a fake phone.
+//
+//   ReaderTest <folder with the sample books> <scratch folder>
+//
+// The samples come from tools/make_samples.py (test/data). Exit code 0 = all passed.
+
+#include "core/app.h"
+#include "core/markup.h"
+#include "core/util.h"
+#include "core/zip.h"
+
+#include <nlohmann/json.hpp>
+
+#include <cstdio>
+#include <deque>
+#include <filesystem>
+#include <map>
+#include <string>
+
+using namespace Reader;
+
+namespace
+{
+	int g_failed = 0, g_checks = 0;
+
+#define CHECK(cond)                                                              \
+	do {                                                                         \
+		++g_checks;                                                              \
+		if (!(cond)) {                                                           \
+			++g_failed;                                                          \
+			std::printf("FAILED %s:%d: %s\n", __FILE__, __LINE__, #cond);        \
+		}                                                                        \
+	} while (0)
+
+	std::filesystem::path g_data, g_scratch;
+
+	std::string P(const char* a_name) { return Utf8(g_data / a_name); }
+
+	bool HasPara(const Book& b, const std::string& a_text, int* a_at = nullptr)
+	{
+		for (int i = 0; i < int(b.paras.size()); ++i)
+			if (b.paras[std::size_t(i)].text.find(a_text) != std::string::npos) {
+				if (a_at) *a_at = i;
+				return true;
+			}
+		return false;
+	}
+
+	// ---- a phone without the game ----
+
+	struct FakeHost : Host
+	{
+		std::string                        page;  // the last SetPage
+		nlohmann::json                     json;
+		int                                pages = 0;
+		std::map<std::string, Image>       images;
+		std::map<std::string, std::string> store;
+		std::string                        widget;
+		std::vector<std::pair<std::string, std::string>> fetches;  // (key, tag)
+		std::vector<std::string>           dialogs;
+		std::deque<Job>                    jobs;
+		bool                               german = true;
+		int64_t                            now = 1000;
+		bool                               badJson = false;
+
+		void SetPage(const std::string& a_json) override
+		{
+			page = a_json;
+			++pages;
+			json = nlohmann::json::parse(a_json, nullptr, false);
+			if (json.is_discarded() || !json.is_object() || !json.contains("blocks")) {
+				badJson = true;
+				std::printf("bad page JSON:\n%s\n", a_json.c_str());
+			}
+		}
+		void SetImage(const std::string& a_name, const Image* a_image) override
+		{
+			if (a_image) images[a_name] = *a_image;
+			else images.erase(a_name);
+		}
+		bool StoreGet(const std::string& k, std::string& v) override
+		{
+			const auto it = store.find(k);
+			if (it == store.end()) return false;
+			v = it->second;
+			return true;
+		}
+		void StoreSet(const std::string& k, const std::string* v) override
+		{
+			if (v) store[k] = *v;
+			else store.erase(k);
+		}
+		void    SetWidget(const std::string& t) override { widget = t; }
+		void    Fetch(const std::string& k, const std::string& t) override { fetches.emplace_back(k, t); }
+		void    Dialog(const std::string& tag, const std::string&, const std::string&, const std::string&, const std::string&) override { dialogs.push_back(tag); }
+		void    Sound(const std::string&) override {}
+		bool    PreferGerman() override { return german; }
+		int64_t Now() override { return ++now; }
+		void    Post(Job j) override { jobs.push_back(std::move(j)); }
+		void    Log(const std::string& t) override { std::printf("  log: %s\n", t.c_str()); }
+
+		void Drain()
+		{
+			while (!jobs.empty()) {
+				auto j = std::move(jobs.front());
+				jobs.pop_front();
+				if (auto then = j()) then();
+			}
+		}
+
+		// the "to" of the first link whose text contains a_text
+		std::string LinkTo(const std::string& a_text) const
+		{
+			for (const auto& b : json["blocks"])
+				if (b.contains("link") && b["link"].is_string() && b["link"].get<std::string>().find(a_text) != std::string::npos) return b["to"];
+			return {};
+		}
+		bool Has(const std::string& a_kind, const std::string& a_text) const
+		{
+			for (const auto& b : json["blocks"])
+				if (b.contains(a_kind) && b[a_kind].is_string() && b[a_kind].get<std::string>().find(a_text) != std::string::npos) return true;
+			return false;
+		}
+		std::string Id() const { return json.value("id", ""); }
+	};
+
+	Event Link(const std::string& to) { return { kLink, to, 0, 0, "" }; }
+	Event Key(int k) { return { kKey, "", k, 0, "" }; }
+
+	// ---- tests ----
+
+	void TestUtil()
+	{
+		CHECK(Json("a\"b\\c\n") == "\"a\\\"b\\\\c \"");
+		CHECK(ToUtf8(std::string("\xC4pfel")) == "\xC3\x84pfel");                // Windows-1252
+		CHECK(ToUtf8(std::string("\xEF\xBB\xBFok")) == "ok");                       // BOM
+		CHECK(ToUtf8(std::string("\xFF\xFEo\0k\0", 6)) == "ok");                   // UTF-16 LE
+		CHECK(CleanText("gr\xC3\xBCn\xC2\xADlich\xC2\xA0x") == "gr\xC3\xBCnlich x");  // soft hyphen, no-break space
+		CHECK(ResolveHref("OEBPS/text/a.xhtml", "../images/b%20c.jpg") == "OEBPS/images/b c.jpg");
+		std::string frag;
+		CHECK(ResolveHref("OEBPS/nav.xhtml", "text/k.xhtml#mitte", &frag) == "OEBPS/text/k.xhtml" && frag == "mitte");
+		CHECK(Shorten("abcdef", 4) == "abc\xE2\x80\xA6");
+		CHECK(DecodeEntities("&bdquo;x&ldquo; &amp; &#228;&#xE4; &unknown;") == "\xE2\x80\x9Ex\xE2\x80\x9C & \xC3\xA4\xC3\xA4 &unknown;");
+	}
+
+	void TestHtml()
+	{
+		const auto h = HtmlToText(
+			"<html><head><title>T</title><style>p{}</style></head><body><h1 id='a'>Head</h1><p>One <b>bold</b>\n word.</p>"
+			"<p>* * *</p><p>Line<br/>Two</p><ul><li>x</li></ul><script>no</script><p id='z'>End</p></body></html>");
+		CHECK(h.title == "T");
+		CHECK(h.paras.size() == 7);
+		if (h.paras.size() == 7) {
+			CHECK(h.paras[0].text == "Head" && h.paras[0].kind == Para::kHeading);
+			CHECK(h.paras[1].text == "One bold word.");
+			CHECK(h.paras[2].kind == Para::kBreak);
+			CHECK(h.paras[3].text == "Line" && h.paras[4].text == "Two");
+			CHECK(h.paras[5].text == "\xE2\x80\xA2 x");
+			CHECK(h.paras[6].text == "End");
+		}
+		CHECK(h.anchors.at("a") == 0 && h.anchors.at("z") == 6);
+	}
+
+	void TestEpub3()
+	{
+		std::string err;
+		auto        b = LoadBookFile(P("Kurzgeschichte.epub"), err);
+		CHECK(b != nullptr);
+		if (!b) {
+			std::printf("  %s\n", err.c_str());
+			return;
+		}
+		CHECK(b->meta.title == "Ankunft & Abschied");
+		CHECK(b->meta.author == "J\xC3\xB6rg M\xC3\xBCller");
+		CHECK(b->meta.language == "de");
+		CHECK(!b->meta.coverBytes.empty());
+		CHECK(HasPara(*b, "\xE2\x80\x9EWillkommen in New Atlantis\xE2\x80\x9C, sagte Vasco & lachte."));
+		CHECK(HasPara(*b, "gr\xC3\xBCnlich"));
+		CHECK(!HasPara(*b, "alert"));
+		CHECK(b->toc.size() == 3);
+		int mitte = -1, lodge = -1;
+		CHECK(HasPara(*b, "Hier beginnt die Mitte", &mitte));
+		CHECK(HasPara(*b, "Zweites Kapitel", &lodge));
+		if (b->toc.size() == 3) {
+			CHECK(b->toc[0].title == "Ankunft auf Jemison" && b->toc[0].depth == 0);
+			CHECK(b->toc[1].para == lodge);
+			CHECK(b->toc[2].para == mitte && b->toc[2].depth == 1);
+		}
+		BookMeta m;
+		CHECK(ReadBookMeta(P("Kurzgeschichte.epub"), m) && m.title == b->meta.title && !m.coverBytes.empty());
+		Image img;
+		CHECK(DecodeFit(m.coverBytes, 96, 144, img) && img.w == 96 && img.h == 144);
+	}
+
+	void TestEpub2()
+	{
+		std::string err;
+		auto        b = LoadBookFile(P("Logbuch.epub"), err);
+		CHECK(b != nullptr);
+		if (!b) return;
+		CHECK(b->meta.title == "Logbuch der Frontier" && b->meta.author == "Sarah Morgan");
+		CHECK(!b->meta.coverBytes.empty());  // <meta name="cover">
+		CHECK(b->toc.size() == 4);           // the missing anchor falls back to its file
+		CHECK(b->chapterStarts.size() == 3);
+		for (const auto& p : b->paras) CHECK(p.text.size() <= kMaxParaBytes);
+		// the long paragraph was split
+		int n = 0;
+		for (const auto& p : b->paras) n += p.text.find("Eintrag") != std::string::npos;
+		CHECK(n >= 3);
+		const auto pages = Paginate(*b, 1);
+		CHECK(pages.size() > 3);
+		for (std::size_t i = 1; i < pages.size(); ++i) CHECK(pages[i] > pages[i - 1]);
+		for (const int c : b->chapterStarts) CHECK(std::binary_search(pages.begin(), pages.end(), c));
+		CHECK(Paginate(*b, 3).size() > Paginate(*b, 0).size());
+	}
+
+	void TestTxt()
+	{
+		std::string err;
+		auto        b = LoadBookFile(P("Kapitel-Test.txt"), err);
+		CHECK(b != nullptr);
+		if (!b) return;
+		CHECK(b->meta.title == "Kapitel-Test");
+		CHECK(b->meta.coverBytes.empty());
+		CHECK(b->toc.size() == 3 && b->toc[0].title == "Kapitel 1");
+		CHECK(HasPara(*b, "\xC3\x84pfel, \xC3\x96" "fen, \xC3\x9C" "bel, Stra\xC3\x9F" "e."));
+		CHECK(HasPara(*b, "hart umbrochen, so wie"));  // hard wraps joined
+
+		auto g = LoadBookFile(P("Gutenberg-Probe.txt"), err);
+		CHECK(g != nullptr);
+		if (!g) return;
+		CHECK(g->meta.title == "A Probe Into Space" && g->meta.author == "Ada Example");
+		CHECK(!g->meta.coverBytes.empty());  // the .png next to it
+		CHECK(!HasPara(*g, "License text"));
+		CHECK(!HasPara(*g, "Title:"));
+		CHECK(g->toc.size() == 2 && g->toc[1].title == "CHAPTER II");
+		CHECK(HasPara(*g, "They wrap across lines"));
+	}
+
+	void TestBadFiles()
+	{
+		std::string err;
+		CHECK(LoadEpub("not a zip", err) == nullptr && !err.empty());
+		CHECK(LoadTxt("", "x", err) == nullptr);
+		Zip z;
+		CHECK(!z.Open("PK"));
+		auto bytes = ReadFile(g_data / "Kurzgeschichte.epub");
+		CHECK(bytes.has_value());
+		if (bytes) {
+			auto half = bytes->substr(0, bytes->size() / 2);  // a cut-off download
+			CHECK(LoadEpub(half, err) == nullptr);
+		}
+	}
+
+	void TestApp()
+	{
+		const auto books = g_scratch / "books";
+		std::error_code ec;
+		std::filesystem::remove_all(g_scratch, ec);
+		std::filesystem::create_directories(books / "Reihe");
+		for (const char* f : { "Kurzgeschichte.epub", "Kapitel-Test.txt", "Gutenberg-Probe.txt", "Gutenberg-Probe.png" })
+			std::filesystem::copy_file(g_data / f, books / f);
+		std::filesystem::copy_file(g_data / "Logbuch.epub", books / "Reihe" / "Logbuch.epub");
+		WriteFile(books / "kaputt.epub", "PK not really");
+
+		FakeHost   host;
+		const auto solnet = Utf8(g_scratch / "web" / "ebook_library.json");
+		App        app(host, Utf8(books), solnet);
+		app.Start();
+		CHECK(host.Id() == "lib");
+		host.Drain();
+		CHECK(app.Library().size() == 4);  // kaputt.epub skipped
+		CHECK(host.images.count("t" + HashHex(Lower("Reihe/Logbuch.epub"))) == 1);
+		CHECK(host.Has("link", "Ankunft & Abschied"));
+		CHECK(host.widget.empty());
+
+		// the SolNet site
+		const auto site = nlohmann::json::parse(ReadFile(PathFromUtf8(solnet)).value_or(""), nullptr, false);
+		CHECK(site.is_object() && site["id"] == "ebooks" && site["pages"]["home"]["blocks"].size() == 5);
+		CHECK(site.dump().find("app:commanderj.reader/book/Reihe/Logbuch.epub") != std::string::npos);
+
+		// book page, then read
+		const auto key = HashHex(Lower("Kurzgeschichte.epub"));
+		app.OnEvent(Link("book:" + key));
+		CHECK(app.CurrentView() == App::View::kInfo);
+		CHECK(host.Has("img", "mem:c" + key));
+		host.Drain();
+		CHECK(host.images.count("c" + key) == 1 && host.images["c" + key].w <= 420);
+		app.OnEvent(Link("read"));
+		CHECK(app.CurrentView() == App::View::kLoading);
+		host.Drain();
+		CHECK(app.CurrentView() == App::View::kRead);
+		CHECK(app.CurrentBook() && app.CurrentBook()->meta.title == "Ankunft & Abschied");
+		CHECK(host.json["back"] == "info");
+		const int pages = app.PageCount();
+		CHECK(pages == 2);  // the cover page has no text
+
+		// keys: Right / Left turn pages, Up / Down stay with the phone, Enter opens the menu
+		CHECK(app.OnEvent(Key(kRight)) == 1 && app.CurrentPage() == 1);
+		CHECK(host.json["anim"] == "push");
+		CHECK(app.OnEvent(Key(kLeft)) == 1 && app.CurrentPage() == 0);
+		CHECK(app.OnEvent(Key(kLeft)) == 1 && app.CurrentPage() == 0);  // first page: stays
+		CHECK(app.OnEvent(Key(kDown)) == 0);
+		app.OnEvent(Key(kRight));
+		CHECK(host.store.count("p:" + key) == 1);
+		CHECK(host.widget.empty());  // the last page: finished books are not shown
+
+		// menu: bookmark, text size keeps the place, contents
+		CHECK(app.OnEvent(Key(kEnter)) == 1 && app.CurrentView() == App::View::kMenu);
+		app.OnEvent(Link("mark"));
+		CHECK(host.store.count("m:" + key) == 1);
+		CHECK(host.LinkTo("Lesezeichen entfernen") == "mark");
+		app.OnEvent(Link("size:3"));
+		CHECK(app.CurrentSettings().size == 3);
+		CHECK(host.store["settings"].find("size=3") != std::string::npos);
+		app.OnEvent(Link("toc"));
+		CHECK(app.CurrentView() == App::View::kToc && host.json["back"] == "menu");
+		const auto mitte = host.LinkTo("Die Mitte");
+		CHECK(StartsWith(mitte, "go:"));
+		app.OnEvent(Link(mitte));
+		CHECK(app.CurrentView() == App::View::kRead && host.Has("p", "Hier beginnt die Mitte"));
+
+		// bookmarks: jump back with the dialog
+		app.OnEvent(Key(kEnter));
+		app.OnEvent(Link("marks"));
+		CHECK(app.CurrentView() == App::View::kMarks);
+		app.OnEvent(Link("bm:0"));
+		CHECK(host.dialogs.size() == 1 && host.dialogs[0] == "bm:0");
+		app.OnEvent({ kDialog, "bm:0", 0, 0, "" });
+		CHECK(app.CurrentView() == App::View::kRead && app.CurrentPage() >= 1);
+
+		// go to percent with the keyboard
+		app.OnEvent(Key(kEnter));
+		app.OnEvent({ kText, "goto", 0, 1, "100" });
+		CHECK(app.CurrentPage() == app.PageCount() - 1);
+		CHECK(host.Has("note", "Ende"));
+
+		// back to the library: recently read first, finished
+		app.OnEvent(Link("lib"));
+		CHECK(app.CurrentView() == App::View::kLibrary);
+		CHECK(app.Library().front().key == key);
+		CHECK(host.Has("link", "Ankunft"));
+
+		// English
+		host.german = false;
+		app.OnEvent({ kLanguage, "", 0, 2, "" });
+		CHECK(host.Has("link", "Settings"));
+		host.german = true;
+
+		// sort by author
+		app.OnEvent(Link("sort:2"));
+		CHECK(app.Library().front().meta.author == "Ada Example");
+
+		// a deep link from SolNet, and a second app start keeps the progress
+		app.OnEvent({ kOpen, "book/Reihe/Logbuch.epub", 0, 0, "" });
+		host.Drain();
+		CHECK(app.CurrentView() == App::View::kRead && app.CurrentBook()->meta.title == "Logbuch der Frontier");
+		app.OnEvent(Key(kRight));
+		CHECK(host.widget.find("Logbuch der Frontier \xC2\xB7 ") == 0);
+		app.OnEvent({ kOpen, "book/gibtesnicht", 0, 0, "" });
+		CHECK(app.CurrentView() == App::View::kMessage);
+
+		FakeHost host2;
+		host2.store = host.store;
+		App app2(host2, Utf8(books), "");
+		app2.Start();
+		app2.OnEvent({ kOpen, "book/kurzgeschichte", 0, 0, "" });  // before the scan finished: waits
+		CHECK(app2.CurrentView() == App::View::kLoading);
+		host2.Drain();
+		CHECK(app2.CurrentView() == App::View::kRead && app2.CurrentPage() == app2.PageCount() - 1);
+		CHECK(app2.CurrentSettings().size == 3);
+
+		// settings from the phone's Settings: no back target (leaves the app)
+		app2.OnEvent({ kOpen, "settings", 0, 0, "" });
+		CHECK(app2.CurrentView() == App::View::kSettings && !host2.json.contains("back"));
+		app2.OnEvent(Link("widget:0"));
+		CHECK(host2.widget.empty());
+
+		// books from the game
+		app2.OnEvent(Link("lib"));
+		app2.OnEvent(Link("game"));
+		CHECK(!host2.fetches.empty() && host2.fetches.back().first == "inventory:BOOK");
+		app2.OnEvent({ kFetch, "inv", 0, 1, R"([{"id":"0001A2B3","name":"Constellation Handbook","count":1}])" });
+		CHECK(host2.LinkTo("Constellation") == "gb:0001A2B3");
+		app2.OnEvent(Link("gb:0001A2B3"));
+		CHECK(host2.fetches.back().first == "book:0001A2B3");
+		app2.OnEvent({ kFetch, "gb:0001A2B3", 0, 1, R"({"id":"0001A2B3","name":"Constellation Handbook","pages":["First page.\nSecond line.","Page two."]})" });
+		CHECK(app2.CurrentView() == App::View::kRead && host2.Has("p", "Second line.") && host2.json["back"] == "game");
+		app2.OnEvent(Link("game"));
+		CHECK(app2.CurrentView() == App::View::kGame);
+
+		CHECK(!host.badJson && !host2.badJson);
+		std::printf("  %d pages sent, %zu saved values\n", host.pages + host2.pages, host.store.size());
+	}
+}
+
+int main(int argc, char** argv)
+{
+	if (argc < 3) {
+		std::printf("usage: ReaderTest <test data folder> <scratch folder>\n");
+		return 2;
+	}
+	g_data = PathFromUtf8(argv[1]);
+	g_scratch = PathFromUtf8(argv[2]);
+	TestUtil();
+	TestHtml();
+	TestEpub3();
+	TestEpub2();
+	TestTxt();
+	TestBadFiles();
+	TestApp();
+	std::printf("%d of %d checks failed\n", g_failed, g_checks);
+	return g_failed ? 1 : 0;
+}
