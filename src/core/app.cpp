@@ -779,6 +779,7 @@ namespace Reader
 
 		// links
 		if (t == "lib") {
+			++m_loadGen;    // a book still loading stays closed
 			SortLibrary();  // "recently read" changes while reading
 			Go(View::kLibrary, "pop");
 		} else if (StartsWith(t, "book:")) {

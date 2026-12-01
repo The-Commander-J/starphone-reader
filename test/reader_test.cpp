@@ -370,6 +370,14 @@ namespace
 		CHECK(app2.CurrentView() == App::View::kRead && app2.CurrentPage() == app2.PageCount() - 1);
 		CHECK(app2.CurrentSettings().size == 3);
 
+		// Back while a book loads: it stays closed
+		app2.OnEvent(Link("book:" + HashHex(Lower("Reihe/Logbuch.epub"))));
+		app2.OnEvent(Link("read"));
+		CHECK(app2.CurrentView() == App::View::kLoading);
+		app2.OnEvent(Link("lib"));
+		host2.Drain();
+		CHECK(app2.CurrentView() == App::View::kLibrary && app2.CurrentBook()->meta.title != "Logbuch der Frontier");
+
 		// settings from the phone's Settings: no back target (leaves the app)
 		app2.OnEvent({ kOpen, "settings", 0, 0, "" });
 		CHECK(app2.CurrentView() == App::View::kSettings && !host2.json.contains("back"));
