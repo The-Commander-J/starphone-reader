@@ -15,7 +15,9 @@ Die App ist ein eigenes SFSE-Plugin (`StarPhoneReader.dll`). Sie nutzt die App-S
 
 ## Installation
 
-Kopiere den Inhalt des Build-Pakets nach `<Starfield>\Data\` (oder installiere es als Mod in MO2 / Vortex):
+Lade unter [Releases](https://github.com/The-Commander-J/starphone-reader/releases/latest) die Datei
+`StarPhoneReader-….zip` herunter und entpacke sie in den Starfield-Ordner (dort, wo `Starfield.exe` liegt). Mit
+MO2 oder Vortex installierst du die ZIP einfach als Mod. Danach sieht es so aus:
 
 ```
 Data\SFSE\Plugins\StarPhoneReader.dll
