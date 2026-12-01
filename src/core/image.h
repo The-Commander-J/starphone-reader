@@ -19,6 +19,6 @@ namespace Reader
 	// false if the bytes are no picture stb_image knows
 	bool DecodeFit(const std::string& a_bytes, int a_maxW, int a_maxH, Image& a_out);
 
-	// a plain cover for books without a picture: a colour from the title, a darker spine and two light bands
-	Image DrawCover(const std::string& a_title, int a_w, int a_h);
+	// a plain cover for books without a picture: a colour from the title, a darker spine and (a_bands) two light bands
+	Image DrawCover(const std::string& a_title, int a_w, int a_h, bool a_bands = true);
 }

@@ -11,6 +11,13 @@
 
 #include <nlohmann/json.hpp>
 
+#define STB_IMAGE_WRITE_IMPLEMENTATION
+#if __has_include(<stb_image_write.h>)
+#	include <stb_image_write.h>
+#else
+#	include <stb/stb_image_write.h>
+#endif
+
 #include <cstdio>
 #include <deque>
 #include <filesystem>
@@ -123,6 +130,14 @@ namespace
 		}
 		std::string Id() const { return json.value("id", ""); }
 	};
+
+	// a picture for looking at (scratch folder)
+	void SavePng(const Image& a_img, const char* a_name)
+	{
+		if (a_img.Empty()) return;
+		const auto path = Utf8(g_scratch / a_name);
+		stbi_write_png(path.c_str(), a_img.w, a_img.h, 4, a_img.rgba.data(), a_img.w * 4);
+	}
 
 	Event Link(const std::string& to) { return { kLink, to, 0, 0, "" }; }
 	Event Key(int k) { return { kKey, "", k, 0, "" }; }
@@ -267,12 +282,40 @@ namespace
 		const auto solnet = Utf8(g_scratch / "web" / "ebook_library.json");
 		App        app(host, Utf8(books), solnet);
 		app.Start();
-		CHECK(host.Id() == "lib");
+		CHECK(host.Id() == "tiles");
 		host.Drain();
 		CHECK(app.Library().size() == 4);  // kaputt.epub skipped
 		CHECK(host.images.count("t" + HashHex(Lower("Reihe/Logbuch.epub"))) == 1);
-		CHECK(host.Has("link", "Ankunft & Abschied"));
 		CHECK(host.widget.empty());
+
+		// the tile view (default): a canvas page, the picture drawn on the worker
+		CHECK(host.json.value("canvas", "") == "mem:grid");
+		CHECK(host.images.count("grid") == 1 && host.images["grid"].w == App::kCanvasW && host.images["grid"].h == App::kCanvasH);
+		CHECK(app.Library()[0].tile != nullptr);  // books with a picture have a tile cover
+		SavePng(host.images["grid"], "tiles_1.png");
+		CHECK(app.OnEvent(Key(kRight)) == 1 && app.TileSelection() == 1);
+		CHECK(app.OnEvent(Key(kDown)) == 1 && app.TileSelection() == 4);
+		CHECK(app.OnEvent(Key(kDown)) == 1 && app.TileSelection() == 7);  // the last tile (4 books + 4 specials)
+		CHECK(app.OnEvent(Key(kDown)) == 1 && app.TileSelection() == 7);
+		CHECK(app.OnEvent(Key(kBack)) == 0);  // Back: the phone leaves the app
+		host.Drain();
+		SavePng(host.images["grid"], "tiles_2.png");
+		app.OnEvent(Key(kUp));
+		app.OnEvent(Key(kUp));
+		app.OnEvent(Key(kLeft));
+		CHECK(app.TileSelection() == 0);
+		CHECK(app.OnEvent(Key(kEnter)) == 1 && app.CurrentView() == App::View::kInfo);
+		app.OnEvent(Link("lib"));
+		CHECK(host.json.value("canvas", "") == "mem:grid");
+		// the settings tile, then the list view for the rest
+		for (int i = 0; i < 7; ++i) app.OnEvent(Key(kRight));
+		app.OnEvent(Key(kEnter));
+		CHECK(app.CurrentView() == App::View::kSettings && host.LinkTo("x").empty());
+		app.OnEvent(Link("view:1"));
+		CHECK(host.store["settings"].find("view=1") != std::string::npos);
+		app.OnEvent(Link("lib"));
+		host.Drain();
+		CHECK(host.Has("link", "Ankunft & Abschied"));
 
 		// the SolNet site
 		const auto site = nlohmann::json::parse(ReadFile(PathFromUtf8(solnet)).value_or(""), nullptr, false);
@@ -410,6 +453,8 @@ int main(int argc, char** argv)
 	}
 	g_data = PathFromUtf8(argv[1]);
 	g_scratch = PathFromUtf8(argv[2]);
+	// fonts for the tile pictures where there are no Windows fonts (Linux)
+	SetFontSearch({ "/usr/share/fonts/truetype/dejavu/DejaVuSansCondensed.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf" });
 	TestUtil();
 	TestHtml();
 	TestEpub3();

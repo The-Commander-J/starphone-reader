@@ -18,6 +18,10 @@ namespace Reader
 		constexpr const char* kSizeCode[4] = { "s", "m", "l", "xl" };
 		constexpr int         kThumbW = 96, kThumbH = 144;
 		constexpr int         kCoverW = 420, kCoverH = 630;
+		constexpr int         kTileW = 240, kTileH = 360;  // covers in the tile view (shown about 210 x 315)
+
+		// the special tiles after the books
+		enum Special { kSortTile, kGameTile, kRescanTile, kSettingsTile, kSpecials };
 		constexpr std::size_t kMaxTocLinks = 400;
 
 		std::string Num(long long a_n) { return std::to_string(a_n); }
@@ -64,7 +68,7 @@ namespace Reader
 
 	std::string Settings::Save() const
 	{
-		return "size=" + Num(size) + ";lang=" + Num(language) + ";sort=" + Num(sort) + ";widget=" + (widget ? "1" : "0") +
+		return "size=" + Num(size) + ";lang=" + Num(language) + ";sort=" + Num(sort) + ";view=" + Num(view) + ";widget=" + (widget ? "1" : "0") +
 		       ";solnet=" + (solnet ? "1" : "0");
 	}
 
@@ -78,6 +82,7 @@ namespace Reader
 			if (k == "size") size = std::clamp(v, 0, 3);
 			else if (k == "lang") language = std::clamp(v, 0, 2);
 			else if (k == "sort") sort = std::clamp(v, 0, 2);
+			else if (k == "view") view = std::clamp(v, 0, 1);
 			else if (k == "widget") widget = v != 0;
 			else if (k == "solnet") solnet = v != 0;
 		}
@@ -178,6 +183,7 @@ namespace Reader
 				LibraryEntry e;
 				Image        thumb;
 			};
+			// the pictures are decoded once here: a small one for the list, a larger one for the tiles
 			auto            found = std::make_shared<std::vector<Found>>();
 			std::error_code ec;
 			const auto      root = PathFromUtf8(dir);
@@ -201,8 +207,12 @@ namespace Reader
 					host.Log("library: skipped " + fo.e.rel + " (not a readable EPUB / TXT)");
 					continue;
 				}
-				if (fo.e.meta.coverBytes.empty() || !DecodeFit(fo.e.meta.coverBytes, kThumbW, kThumbH, fo.thumb))
+				if (fo.e.meta.coverBytes.empty() || !DecodeFit(fo.e.meta.coverBytes, kThumbW, kThumbH, fo.thumb)) {
 					fo.thumb = DrawCover(fo.e.meta.title, kThumbW, kThumbH);
+				} else {
+					auto tile = std::make_shared<Image>();
+					if (DecodeFit(fo.e.meta.coverBytes, kTileW, kTileH, *tile)) fo.e.tile = std::move(tile);
+				}
 				fo.e.meta.coverBytes.clear();
 				found->push_back(std::move(fo));
 			}
@@ -234,6 +244,7 @@ namespace Reader
 					OpenDeepLink(link);
 					return;
 				}
+				m_tileSel = std::clamp(m_tileSel, 0, TileCount() - 1);
 				if (m_view == View::kLibrary || m_view == View::kSettings) Show();
 			};
 		});
@@ -466,7 +477,15 @@ namespace Reader
 	{
 		std::string page;
 		switch (m_view) {
-		case View::kLibrary: page = LibraryPage(); break;
+		case View::kLibrary:
+			if (Tiles()) {
+				// the whole page is our picture; the phone sends us every key
+				m_host.SetPage(std::string("{ \"id\": \"tiles\", \"canvas\": \"mem:grid\", \"blocks\": [] }"));
+				RedrawTiles();
+				return;
+			}
+			page = LibraryPage();
+			break;
 		case View::kInfo: page = InfoPage(); break;
 		case View::kToc: page = TocPage(); break;
 		case View::kRead: page = ReadPage(); break;
@@ -633,6 +652,8 @@ namespace Reader
 		std::vector<std::string> b;
 		b.push_back("{ \"choice\": [\"A-\", \"A\", \"A+\", \"A++\"], \"to\": \"size:{i}\", \"selected\": " + Num(m_settings.size) +
 					", \"label\": " + Json(T("Schriftgröße beim Lesen", "Text size while reading")) + " }");
+		b.push_back("{ \"choice\": [" + Json(T("Kacheln", "Tiles")) + ", " + Json(T("Liste", "List")) + "], \"to\": \"view:{i}\", \"selected\": " +
+					Num(m_settings.view) + ", \"label\": " + Json(T("Ansicht der Bibliothek", "Library view")) + " }");
 		b.push_back("{ \"choice\": [" + Json(T("Automatisch", "Automatic")) + ", \"Deutsch\", \"English\"], \"to\": \"lang:{i}\", \"selected\": " +
 					Num(m_settings.language) + ", \"label\": " + Json(T("Sprache der App", "App language")) + " }");
 		b.push_back("{ \"toggle\": " + Json(T("Fortschritt auf dem Startbildschirm", "Progress on the home screen")) + ", \"to\": \"widget:{on}\", \"on\": " +
@@ -671,6 +692,93 @@ namespace Reader
 		return Page("message", "eBooks", "lib", "", { Block("p", m_message), Link(T("Zur Bibliothek", "Library"), "lib") });
 	}
 
+	// ---- tiles ----
+
+	int App::TileCount() const { return int(m_lib.size()) + kSpecials; }
+
+	void App::RedrawTiles()
+	{
+		TileView v;
+		v.header = "eBooks";
+		v.count = Num(static_cast<long long>(m_lib.size())) + (m_lib.size() == 1 ? T(" Buch", " book") : T(" Bücher", " books"));
+		if (m_scanning && m_lib.empty()) v.count = T("wird eingelesen …", "reading …");
+		v.hint = T("Pfeiltasten: wählen  \xC2\xB7  Enter: öffnen  \xC2\xB7  Zurück: Handy", "Arrows: choose  \xC2\xB7  Enter: open  \xC2\xB7  Back: phone");
+		for (const auto& e : m_lib) {
+			Tile t;
+			t.title = e.meta.title;
+			t.author = e.meta.author;
+			t.cover = e.tile;
+			t.started = e.lastRead > 0;
+			t.fraction = e.fraction;
+			t.status = e.lastRead == 0 ? T("neu", "new") : e.fraction >= 0.995 ? T("gelesen", "finished") : Percent(e.fraction) + T(" gelesen", " read");
+			v.tiles.push_back(std::move(t));
+		}
+		const char* sorts[3][2] = { { "Zuletzt gelesen", "Recently read" }, { "Titel", "Title" }, { "Autor", "Author" } };
+		const auto  sortName = T(sorts[m_settings.sort][0], sorts[m_settings.sort][1]);
+		v.tiles.push_back({ T("Sortieren", "Sort"), "", T("Jetzt: ", "Now: ") + sortName + T(" \xC2\xB7 Enter wechselt", " \xC2\xB7 Enter changes it"), 0, false, nullptr, 0xE8CB });
+		v.tiles.push_back({ T("Aus dem Inventar", "Books you carry"), "", T("Bücher und Notizen aus dem Spiel", "Books and notes from the game"), 0, false, nullptr, 0xE82D });
+		v.tiles.push_back({ T("Neu einlesen", "Read again"), "", T("Neue Bücher im Ordner suchen", "Look for new books in the folder"), 0, false, nullptr, 0xE72C });
+		v.tiles.push_back({ T("Einstellungen", "Settings"), "", T("Ansicht, Schriftgröße, Sprache", "View, text size, language"), 0, false, nullptr, 0xE713 });
+		if (m_lib.empty())
+			v.tiles[std::size_t(kRescanTile)].status = T("Ordner: Data\\SFSE\\Plugins\\StarPhoneReader\\books", "Folder: Data\\SFSE\\Plugins\\StarPhoneReader\\books");
+		m_tileSel = std::clamp(m_tileSel, 0, TileCount() - 1);
+		m_tileTop = ScrollRow(LayoutTiles(kCanvasW, kCanvasH), TileCount(), m_tileSel, m_tileTop);
+		v.sel = m_tileSel;
+		v.topRow = m_tileTop;
+		// drawn on the worker (a few milliseconds of text): the newest picture wins
+		const uint32_t gen = ++m_drawGen;
+		m_host.Post([this, v = std::move(v), gen]() -> std::function<void()> {
+			auto img = std::make_shared<Image>(DrawTiles(v, kCanvasW, kCanvasH));
+			return [this, img, gen]() {
+				if (gen == m_drawGen) m_host.SetImage("grid", img.get());
+			};
+		});
+	}
+
+	int App::TileKey(int a_key)
+	{
+		const int cols = LayoutTiles(kCanvasW, kCanvasH).cols;
+		const int n = TileCount(), old = m_tileSel;
+		switch (a_key) {
+		case kLeft: m_tileSel = std::max(0, m_tileSel - 1); break;
+		case kRight: m_tileSel = std::min(n - 1, m_tileSel + 1); break;
+		case kUp:
+			if (m_tileSel >= cols) m_tileSel -= cols;
+			break;
+		case kDown:
+			// into the last row even when it has no tile right below
+			if (m_tileSel / cols < (n - 1) / cols) m_tileSel = std::min(n - 1, m_tileSel + cols);
+			break;
+		case kEnter: TileEnter(); return 1;
+		default: return 0;  // Back: the phone leaves the app
+		}
+		if (m_tileSel != old) RedrawTiles();
+		return 1;
+	}
+
+	void App::TileEnter()
+	{
+		const int books = int(m_lib.size());
+		if (m_tileSel < books) {
+			ShowInfo(m_lib[std::size_t(m_tileSel)].key, "push");
+			return;
+		}
+		switch (m_tileSel - books) {
+		case kSortTile:
+			m_settings.sort = (m_settings.sort + 1) % 3;
+			SaveSettings();
+			SortLibrary();
+			RedrawTiles();
+			break;
+		case kGameTile: OnEvent({ kLink, "game", 0, 0, "" }); break;
+		case kRescanTile:
+			Scan();
+			RedrawTiles();
+			break;
+		case kSettingsTile: OnEvent({ kLink, "settings", 0, 0, "" }); break;
+		}
+	}
+
 	// ---- events ----
 
 	int App::OnEvent(const Event& ev)
@@ -694,6 +802,7 @@ namespace Reader
 			Show();
 			return 0;
 		case kKey:
+			if (m_view == View::kLibrary && Tiles()) return TileKey(ev.key);
 			if (m_view != View::kRead) return 0;
 			if (ev.key == kRight) TurnPage(1);
 			else if (ev.key == kLeft) TurnPage(-1);
@@ -841,6 +950,10 @@ namespace Reader
 					m_page = std::clamp(int(std::upper_bound(m_pages.begin(), m_pages.end(), para) - m_pages.begin()) - 1, 0, int(m_pages.size()) - 1);
 				}
 			}
+			Show();
+		} else if (StartsWith(t, "view:")) {
+			m_settings.view = std::clamp(std::atoi(t.c_str() + 5), 0, 1);
+			SaveSettings();
 			Show();
 		} else if (StartsWith(t, "lang:")) {
 			m_settings.language = std::clamp(std::atoi(t.c_str() + 5), 0, 2);

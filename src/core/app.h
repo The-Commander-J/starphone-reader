@@ -7,6 +7,7 @@
 #pragma once
 
 #include "core/book.h"
+#include "core/canvas.h"
 #include "core/image.h"
 
 #include <cstdint>
@@ -18,7 +19,7 @@
 namespace Reader
 {
 	inline constexpr const char* kAppId = "commanderj.reader";
-	inline constexpr const char* kVersion = "0.1.0";
+	inline constexpr const char* kVersion = "0.2.0";
 
 	// the phone's event numbers (StarPhoneAPI.h)
 	enum EventType { kOpen = 1, kClose = 2, kLink = 3, kKey = 4, kLanguage = 5, kPhone = 6, kText = 7, kDialog = 8, kTimer = 9, kFetch = 10 };
@@ -60,6 +61,7 @@ namespace Reader
 		std::string rel;   // relative to the books folder with '/', e.g. "Sci-Fi/Dune.epub"
 		std::string key;   // stable id for saved values: hash of rel
 		BookMeta    meta;  // coverBytes left empty
+		std::shared_ptr<const Image> tile;  // the cover at tile size; nullptr: none (a drawn cover)
 		int         para = 0;
 		double      fraction = 0.0;
 		int64_t     lastRead = 0;
@@ -70,6 +72,7 @@ namespace Reader
 		int  size = 1;      // 0 small, 1 normal, 2 large, 3 extra large
 		int  language = 0;  // 0 automatic, 1 German, 2 English
 		int  sort = 0;      // 0 recently read, 1 title, 2 author
+		int  view = 0;      // library: 0 tiles, 1 list
 		bool widget = true;
 		bool solnet = true;
 
@@ -101,6 +104,10 @@ namespace Reader
 		int                               CurrentPage() const { return m_page; }
 		int                               PageCount() const { return int(m_pages.size()); }
 		const Settings&                   CurrentSettings() const { return m_settings; }
+		int                               TileSelection() const { return m_tileSel; }
+
+		// the size of the tile picture: the phone's screen (756 x 1332) under its status bar
+		static constexpr int kCanvasW = 756, kCanvasH = 1240;
 
 		// the SolNet site JSON for a library (public for the tests)
 		static std::string SolNetSite(const std::vector<LibraryEntry>& a_lib);
@@ -113,6 +120,11 @@ namespace Reader
 		void Go(View a_view, const char* a_anim);
 
 		std::string LibraryPage() const;
+		bool        Tiles() const { return m_settings.view == 0; }
+		int         TileCount() const;
+		void        RedrawTiles();
+		int         TileKey(int a_key);
+		void        TileEnter();
 		std::string InfoPage() const;
 		std::string TocPage() const;
 		std::string ReadPage() const;
@@ -153,6 +165,8 @@ namespace Reader
 		bool m_settingsFromSystem = false;
 
 		std::vector<LibraryEntry> m_lib;
+		int                       m_tileSel = 0, m_tileTop = 0;
+		uint32_t                  m_drawGen = 0;
 		bool                      m_scanning = false, m_scanned = false;
 		std::string               m_pendingDeepLink;
 		std::string               m_selKey;    // the library entry of the book page

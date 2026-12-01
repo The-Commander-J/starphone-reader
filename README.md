@@ -39,7 +39,8 @@ Data\SFSE\Plugins\StarPhoneReader\books\      <- hierhin kommen deine Bücher
 
 | Ansicht | Tasten |
 |---|---|
-| Bibliothek | Hoch / Runter wählen, Enter öffnet die Buchseite. Oben: *Weiterlesen* und die Sortierung (Zuletzt / Titel / Autor, mit Links / Rechts) |
+| Bibliothek (Kacheln) | Cover im Raster, 3 pro Reihe. Pfeiltasten wählen, Enter öffnet die Buchseite, Zurück verlässt die App. Unten steht das gewählte Buch mit Autor und Fortschritt. Am Ende: *Sortieren*, *Aus dem Inventar*, *Neu einlesen*, *Einstellungen* |
+| Bibliothek (Liste) | Hoch / Runter wählen, Enter öffnet die Buchseite. Oben: *Weiterlesen* und die Sortierung (Zuletzt / Titel / Autor, mit Links / Rechts) |
 | Buchseite | Cover, Fortschritt, *Lesen*, *Inhaltsverzeichnis*, *Lesezeichen*, *Von vorn beginnen* |
 | Lesen | **Links / Rechts blättern**, Hoch / Runter scrollen, **Enter öffnet das Menü**, Zurück zur Buchseite |
 | Menü | Schriftgröße (A- bis A++), Lesezeichen setzen / entfernen, Inhaltsverzeichnis, Lesezeichen, *Springe zu Prozent* |
@@ -55,7 +56,11 @@ Sie erscheint ab dem nächsten Spielstart in SolNet unter *Weitere Seiten*, und 
 Andere Seiten können ebenso verlinken: `app:commanderj.reader/book/<Dateiname oder Pfad im books-Ordner>`.
 In den Einstellungen lässt sich das abschalten.
 
-**Einstellungen** (in der App oder unter *Einstellungen > App-Einstellungen* des Handys): Schriftgröße, Sprache
+Die Kachelansicht ist eine Canvas-Seite: Die App zeichnet das Bild selbst, mit den Schriften des Handys (Bahnschrift,
+Segoe Fluent Icons). Die Liste ist die klassische Ansicht des Handys.
+
+**Einstellungen** (in der App oder unter *Einstellungen > App-Einstellungen* des Handys): Ansicht der Bibliothek
+(Kacheln / Liste), Schriftgröße, Sprache
 (Automatisch / Deutsch / English), Fortschritt auf dem Startbildschirm, SolNet-Seite, Bibliothek neu einlesen.
 
 ## Grenzen
@@ -99,6 +104,7 @@ src/core/                ohne Spiel-Header, daher testbar:
   markup.*               XML-/XHTML-Tokenizer, XHTML zu Absätzen
   book.*                 EPUB 2/3 (OPF, Spine, nav/NCX, Cover), TXT, Bücher aus dem Spiel
   image.*                Cover dekodieren und verkleinern (stb_image), Ersatz-Cover
+  canvas.*               Zeichnen der Kachelansicht (stb_truetype)
   app.*                  die App: Seiten als JSON, Tasten, Fortschritt, Lesezeichen, Einstellungen
 test/reader_test.cpp     Tests mit einem simulierten Handy
 tools/make_samples.py    erzeugt die Testbücher

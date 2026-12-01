@@ -51,7 +51,7 @@ namespace Reader
 		return true;
 	}
 
-	Image DrawCover(const std::string& a_title, int a_w, int a_h)
+	Image DrawCover(const std::string& a_title, int a_w, int a_h, bool a_bands)
 	{
 		Image img;
 		img.w = std::max(1, a_w);
@@ -82,7 +82,7 @@ namespace Reader
 			for (int x = 0; x < img.w; ++x) {
 				const float* c = base;
 				if (x < spine) c = dark;
-				else if (x > spine + img.w / 8 && x < img.w - img.w / 8 && ((y >= band1 && y < band1 + bandH) || (y >= band2 && y < band2 + bandH))) c = light;
+				else if (a_bands && x > spine + img.w / 8 && x < img.w - img.w / 8 && ((y >= band1 && y < band1 + bandH) || (y >= band2 && y < band2 + bandH))) c = light;
 				auto* o = &img.rgba[(std::size_t(y) * std::size_t(img.w) + std::size_t(x)) * 4];
 				const float k = c == light ? 1.0f : shade;
 				for (int i = 0; i < 3; ++i) o[i] = uint8_t(std::clamp(c[i] * k, 0.0f, 255.0f));
