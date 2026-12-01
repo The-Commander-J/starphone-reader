@@ -2,8 +2,13 @@ name: build
 
 on:
   push:
+    tags: ["v*"]
+    branches: ["**"]
   pull_request:
   workflow_dispatch:
+
+permissions:
+  contents: write  # a tag "v..." publishes a release with the ZIP
 
 jobs:
   windows:
@@ -47,3 +52,14 @@ jobs:
         with:
           name: StarPhoneReader
           path: out
+
+      - name: release (tags v...)
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $zip = "StarPhoneReader-${{ github.ref_name }}.zip"
+          Get-ChildItem out -Recurse -Filter *.pdb | Remove-Item
+          Compress-Archive -Path out/Data -DestinationPath $zip
+          gh release create "${{ github.ref_name }}" $zip --repo "${{ github.repository }}" --title "StarPhone Reader ${{ github.ref_name }}" --notes-file release-notes.md
