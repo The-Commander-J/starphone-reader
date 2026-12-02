@@ -303,8 +303,9 @@ namespace Reader
 	TileLayout LayoutTiles(int W, int H)
 	{
 		TileLayout L;
+		// portrait 3 columns, a squarish screen 4, landscape 5
 		const bool wide = W > H;
-		L.cols = wide ? 5 : 3;
+		L.cols = H >= W * 5 / 4 ? 3 : H >= W * 3 / 4 ? 4 : 5;
 		L.pad = int(float(std::min(W, H)) * 0.05f);
 		L.gap = int(float(std::min(W, H)) * 0.035f);
 		L.cellW = (W - 2 * L.pad - (L.cols - 1) * L.gap) / L.cols;

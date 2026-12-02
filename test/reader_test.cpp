@@ -105,6 +105,8 @@ namespace
 		int64_t Now() override { return ++now; }
 		void    Post(Job j) override { jobs.push_back(std::move(j)); }
 		void    Log(const std::string& t) override { std::printf("  log: %s\n", t.c_str()); }
+		int     canvasW = 756, canvasH = 1230;
+		void    CanvasSize(int& w, int& h) override { w = canvasW, h = canvasH; }
 
 		void Drain()
 		{
@@ -290,7 +292,7 @@ namespace
 
 		// the tile view (default): a canvas page, the picture drawn on the worker
 		CHECK(host.json.value("canvas", "") == "mem:grid");
-		CHECK(host.images.count("grid") == 1 && host.images["grid"].w == App::kCanvasW && host.images["grid"].h == App::kCanvasH);
+		CHECK(host.images.count("grid") == 1 && host.images["grid"].w == app.CanvasW() && host.images["grid"].h == app.CanvasH());
 		CHECK(app.Library()[0].tile != nullptr);  // books with a picture have a tile cover
 		SavePng(host.images["grid"], "tiles_1.png");
 		CHECK(app.OnEvent(Key(kRight)) == 1 && app.TileSelection() == 1);
@@ -307,6 +309,16 @@ namespace
 		CHECK(app.OnEvent(Key(kEnter)) == 1 && app.CurrentView() == App::View::kInfo);
 		app.OnEvent(Link("lib"));
 		CHECK(host.json.value("canvas", "") == "mem:grid");
+		// a phone with another screen shape (screen_aspect in PhoneTest.ini): the picture follows it
+		host.canvasW = 756, host.canvasH = 690;
+		app.OnEvent({ kOpen, "", 0, 0, "" });
+		host.Drain();
+		CHECK(host.images["grid"].w == 756 && host.images["grid"].h == 690);
+		CHECK(LayoutTiles(756, 690).cols == 4 && LayoutTiles(1332, 600).cols == 5);
+		SavePng(host.images["grid"], "tiles_wide.png");
+		host.canvasW = 756, host.canvasH = 1230;
+		app.OnEvent({ kOpen, "", 0, 0, "" });
+		host.Drain();
 		// the settings tile, then the list view for the rest
 		for (int i = 0; i < 7; ++i) app.OnEvent(Key(kRight));
 		app.OnEvent(Key(kEnter));

@@ -721,14 +721,18 @@ namespace Reader
 		v.tiles.push_back({ T("Einstellungen", "Settings"), "", T("Ansicht, Schriftgröße, Sprache", "View, text size, language"), 0, false, nullptr, 0xE713 });
 		if (m_lib.empty())
 			v.tiles[std::size_t(kRescanTile)].status = T("Ordner: Data\\SFSE\\Plugins\\StarPhoneReader\\books", "Folder: Data\\SFSE\\Plugins\\StarPhoneReader\\books");
+		m_host.CanvasSize(m_canvasW, m_canvasH);
+		m_canvasW = std::clamp(m_canvasW, 64, 2048);
+		m_canvasH = std::clamp(m_canvasH, 64, 2048);
 		m_tileSel = std::clamp(m_tileSel, 0, TileCount() - 1);
-		m_tileTop = ScrollRow(LayoutTiles(kCanvasW, kCanvasH), TileCount(), m_tileSel, m_tileTop);
+		m_tileTop = ScrollRow(LayoutTiles(m_canvasW, m_canvasH), TileCount(), m_tileSel, m_tileTop);
 		v.sel = m_tileSel;
 		v.topRow = m_tileTop;
 		// drawn on the worker (a few milliseconds of text): the newest picture wins
 		const uint32_t gen = ++m_drawGen;
-		m_host.Post([this, v = std::move(v), gen]() -> std::function<void()> {
-			auto img = std::make_shared<Image>(DrawTiles(v, kCanvasW, kCanvasH));
+		const int w = m_canvasW, h = m_canvasH;
+		m_host.Post([this, v = std::move(v), gen, w, h]() -> std::function<void()> {
+			auto img = std::make_shared<Image>(DrawTiles(v, w, h));
 			return [this, img, gen]() {
 				if (gen == m_drawGen) m_host.SetImage("grid", img.get());
 			};
@@ -737,7 +741,7 @@ namespace Reader
 
 	int App::TileKey(int a_key)
 	{
-		const int cols = LayoutTiles(kCanvasW, kCanvasH).cols;
+		const int cols = LayoutTiles(m_canvasW, m_canvasH).cols;
 		const int n = TileCount(), old = m_tileSel;
 		switch (a_key) {
 		case kLeft: m_tileSel = std::max(0, m_tileSel - 1); break;

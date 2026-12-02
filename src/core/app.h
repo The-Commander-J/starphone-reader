@@ -19,7 +19,7 @@
 namespace Reader
 {
 	inline constexpr const char* kAppId = "commanderj.reader";
-	inline constexpr const char* kVersion = "0.2.0";
+	inline constexpr const char* kVersion = "0.2.1";
 
 	// the phone's event numbers (StarPhoneAPI.h)
 	enum EventType { kOpen = 1, kClose = 2, kLink = 3, kKey = 4, kLanguage = 5, kPhone = 6, kText = 7, kDialog = 8, kTimer = 9, kFetch = 10 };
@@ -53,6 +53,13 @@ namespace Reader
 		virtual int64_t Now() = 0;           // seconds since 1970
 		virtual void    Post(Job a_job) = 0;
 		virtual void    Log(const std::string& a_text) = 0;
+		// the pixels a canvas page fills (the phone's screen under its status bar); the default is the upright
+		// 756 x 1332 screen
+		virtual void CanvasSize(int& a_w, int& a_h)
+		{
+			a_w = 756;
+			a_h = 1230;
+		}
 	};
 
 	struct LibraryEntry
@@ -106,8 +113,9 @@ namespace Reader
 		const Settings&                   CurrentSettings() const { return m_settings; }
 		int                               TileSelection() const { return m_tileSel; }
 
-		// the size of the tile picture: the phone's screen (756 x 1332) under its status bar
-		static constexpr int kCanvasW = 756, kCanvasH = 1240;
+		// the size of the last tile picture (Host::CanvasSize when it was drawn)
+		int CanvasW() const { return m_canvasW; }
+		int CanvasH() const { return m_canvasH; }
 
 		// the SolNet site JSON for a library (public for the tests)
 		static std::string SolNetSite(const std::vector<LibraryEntry>& a_lib);
@@ -167,6 +175,7 @@ namespace Reader
 		std::vector<LibraryEntry> m_lib;
 		int                       m_tileSel = 0, m_tileTop = 0;
 		uint32_t                  m_drawGen = 0;
+		int                       m_canvasW = 756, m_canvasH = 1230;
 		bool                      m_scanning = false, m_scanned = false;
 		std::string               m_pendingDeepLink;
 		std::string               m_selKey;    // the library entry of the book page

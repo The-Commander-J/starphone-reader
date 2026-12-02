@@ -10,7 +10,11 @@
 #include "core/app.h"
 #include "core/util.h"
 
+#include <algorithm>
 #include <chrono>
+#include <cmath>
+#include <cstdlib>
+#include <cstring>
 #include <condition_variable>
 #include <cstddef>
 #include <deque>
@@ -26,6 +30,7 @@ extern "C" __declspec(dllimport) unsigned short __stdcall GetUserDefaultUILangua
 namespace
 {
 	constexpr const char* kBooksDir = "Data\\SFSE\\Plugins\\StarPhoneReader\\books";
+	constexpr const char* kPhoneIni = "Data\\SFSE\\Plugins\\PhoneTest.ini";
 	constexpr const char* kSolNetFile = "Data\\SFSE\\Plugins\\PhoneTest\\web\\ebook_library.json";
 
 	const StarPhoneAPI* g_api = nullptr;
@@ -151,8 +156,46 @@ namespace
 
 		void Log(const std::string& a_text) override { REX::INFO("{}", a_text); }
 
+		// The canvas page fills the phone's screen under the status bar. Its size follows PhoneTest.ini the way the
+		// phone works it out (Ui::Render / StatusBar of StarPhone Pro Max): the 756 x 1332 texture, screen_rotate,
+		// screen_aspect (visible height / width) and screen_inset_*. The phone reads the file on every open, so do we.
+		void CanvasSize(int& a_w, int& a_h) override
+		{
+			int   rotate = 0;
+			float aspect = 1.0f, inset[4] = { 0, 0, 0, 0 };  // left, top, right, bottom
+			if (const auto ini = Reader::ReadFile(std::filesystem::path(kPhoneIni), 1u << 20)) {
+				static constexpr const char* kInsets[4] = { "screen_inset_left=", "screen_inset_top=", "screen_inset_right=", "screen_inset_bottom=" };
+				for (auto line : Reader::Split(*ini, '\n')) {
+					line = Reader::Trim(line);
+					if (line.rfind("screen_rotate=", 0) == 0) rotate = std::atoi(line.c_str() + 14);
+					else if (line.rfind("screen_aspect=", 0) == 0) aspect = float(std::atof(line.c_str() + 14));
+					for (int k = 0; k < 4; ++k) {
+						const std::size_t n = std::strlen(kInsets[k]);
+						if (line.rfind(kInsets[k], 0) == 0) inset[k] = std::clamp(float(std::atof(line.c_str() + n)), 0.0f, 0.45f);
+					}
+				}
+			}
+			aspect = std::clamp(aspect, 0.2f, 5.0f);
+			rotate = ((rotate % 360) + 360) % 360 / 90 * 90;
+			const bool sideways = rotate == 90 || rotate == 270;
+			const int  cw = sideways ? 1332 : 756;
+			const int  ch = std::max(16, int(std::lround(float(cw) * aspect)));
+			const int  ix = std::clamp(int(float(cw) * inset[0]), 0, cw - 16), iy = std::clamp(int(float(ch) * inset[1]), 0, ch - 16);
+			const int  iw = std::max(16, cw - ix - int(float(cw) * inset[2])), ih = std::max(16, ch - iy - int(float(ch) * inset[3]));
+			// the status bar: y = H * 0.018, text f = max(14, H * 0.04), its rule at y + f * 1.45, content from rule + 1
+			const float H = float(ih);
+			const int   statusBottom = int(H * 0.018f) + int(std::max(14.0f, H * 0.04f) * 1.45f) + 1;
+			a_w = iw;
+			a_h = std::max(16, ih - statusBottom);
+			if (a_w != m_loggedW || a_h != m_loggedH) {
+				m_loggedW = a_w, m_loggedH = a_h;
+				REX::INFO("tile view: canvas {} x {} (rotate {}, aspect {:.3f})", a_w, a_h, rotate, aspect);
+			}
+		}
+
 	private:
 		Worker m_worker;
+		int    m_loggedW = 0, m_loggedH = 0;
 	};
 
 	PhoneHost*   g_host = nullptr;
