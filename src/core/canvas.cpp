@@ -313,7 +313,13 @@ namespace Reader
 		const int bar = std::max(6, H / 110);
 		L.rowH = L.coverH + bar * 2 + L.gap;
 		L.gridTop = int(float(H) * (wide ? 0.14f : 0.095f));
-		L.footerTop = H - int(float(H) * (wide ? 0.24f : 0.16f));
+		// The phone's own key help: a bar 8 % of its screen high, 1.5 % above the bottom edge (Prompts in ui.cpp of
+		// StarPhone Pro Max). Its screen is ours plus the status bar (about 7.7 % of it): the same spot as on every
+		// other page, clear of the curved bottom of the in-game display.
+		const float full = float(H) / 0.9235f;
+		L.promptH = int(full * 0.08f);
+		L.promptTop = H - L.promptH - int(full * 0.015f);
+		L.footerTop = L.promptTop - int(float(H) * (wide ? 0.17f : 0.105f));
 		L.gridBottom = L.footerTop - L.gap / 2;
 		return L;
 	}
@@ -398,7 +404,7 @@ namespace Reader
 		if (v.topRow + L.VisibleRows() < rows) c.Fill(W - L.pad / 2 - mark / 2, L.gridBottom - mark, mark, mark, kDim);
 
 		// footer: the selected tile in words
-		c.Fill(0, L.footerTop, W, H - L.footerTop, kPanel, 0.85f);
+		c.Fill(0, L.footerTop, W, L.promptTop - L.footerTop, kPanel, 0.85f);
 		c.Fill(0, L.footerTop, W, std::max(1, H / 500), kLine);
 		const float tf = float(std::min(W, H)) * 0.05f, sf = tf * 0.72f;
 		int         y = L.footerTop + int(tf * 0.45f);
@@ -410,8 +416,28 @@ namespace Reader
 			if (!t.status.empty()) sub += (sub.empty() ? "" : "  \xC2\xB7  ") + t.status;
 			c.Text(L.pad, y, c.Fit(sub, sf, W - 2 * L.pad), sf, kDim);
 		}
-		const float hf2 = sf * 0.9f;
-		c.Text(L.pad, H - int(hf2 * 1.7f), c.Fit(v.hint, hf2, W - 2 * L.pad), hf2, kDim);
+		// key help in the phone's style: framed key caps and labels, right-aligned, a rule above
+		const float full = float(H) / 0.9235f;
+		float       pf = std::max(12.0f, full * 0.034f);
+		auto        width = [&](float f) {
+            int w = 0;
+            for (const auto& [key, label] : v.prompts)
+                w += c.TextWidth(label, f) + c.TextWidth(key, f * 0.85f) + int(f * 0.8f) + int(f * 0.4f) + int(f * 1.1f);
+            return w;
+		};
+		while (pf > 8.0f && width(pf) > W - 2 * L.pad) pf *= 0.94f;
+		c.Fill(L.pad, L.promptTop, W - 2 * L.pad, 1, kLine);
+		const int boxH = int(pf * 1.45f), by = L.promptTop + (L.promptH - boxH) / 2;
+		int       x = W - L.pad;
+		for (auto it = v.prompts.rbegin(); it != v.prompts.rend(); ++it) {
+			x -= c.TextWidth(it->second, pf);
+			c.Text(x, by + int(pf * 0.2f), it->second, pf, kInk);
+			const int kw = c.TextWidth(it->first, pf * 0.85f) + int(pf * 0.8f);
+			x -= kw + int(pf * 0.4f);
+			c.Frame(x, by, kw, boxH, 2, kInk);
+			c.Text(x + int(pf * 0.4f), by + int(pf * 0.28f), it->first, pf * 0.85f, kInk);
+			x -= int(pf * 1.1f);
+		}
 		return c.Take();
 	}
 }

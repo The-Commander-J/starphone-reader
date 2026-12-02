@@ -702,7 +702,8 @@ namespace Reader
 		v.header = "eBooks";
 		v.count = Num(static_cast<long long>(m_lib.size())) + (m_lib.size() == 1 ? T(" Buch", " book") : T(" Bücher", " books"));
 		if (m_scanning && m_lib.empty()) v.count = T("wird eingelesen …", "reading …");
-		v.hint = T("Pfeiltasten: wählen  \xC2\xB7  Enter: öffnen  \xC2\xB7  Zurück: Handy", "Arrows: choose  \xC2\xB7  Enter: open  \xC2\xB7  Back: phone");
+		v.prompts = { { "\xE2\x86\x90\xE2\x86\x91\xE2\x86\x93\xE2\x86\x92", T("Wählen", "Choose") }, { "Enter", T("Öffnen", "Open") },
+			{ T("Rücktaste", "Backspace"), T("Zurück", "Back") } };
 		for (const auto& e : m_lib) {
 			Tile t;
 			t.title = e.meta.title;

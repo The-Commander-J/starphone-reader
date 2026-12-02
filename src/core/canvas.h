@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <memory>
+#include <utility>
 #include <string>
 #include <vector>
 
@@ -84,13 +85,15 @@ namespace Reader
 	{
 		std::vector<Tile> tiles;
 		int               sel = 0, topRow = 0;
-		std::string       header, count, hint;  // "eBooks", "12 Bücher", key help in the footer
+		std::string       header, count;  // "eBooks", "12 Bücher"
+		std::vector<std::pair<std::string, std::string>> prompts;  // key help at the bottom: (key, label)
 	};
 
 	struct TileLayout
 	{
 		int cols = 3, pad = 0, gap = 0, cellW = 0, coverH = 0, rowH = 0;
 		int gridTop = 0, gridBottom = 0, footerTop = 0;
+		int promptTop = 0, promptH = 0;  // the key help bar, where the phone draws its own
 		int VisibleRows() const { return std::max(1, (gridBottom - gridTop + gap) / rowH); }
 	};
 
