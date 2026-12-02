@@ -874,7 +874,30 @@ namespace Reader
 					m_host.Fetch("inventory", "invall");
 					return 0;
 				}
-				if (all) m_host.Log("inventory: " + Num(static_cast<long long>(m_gameBooks.size())) + " books in the whole inventory");
+				if (all) {
+					m_host.Log("inventory: " + Num(static_cast<long long>(m_gameBooks.size())) + " books in the whole inventory");
+					// what the inventory holds instead: items per type, and every name of the types books could hide in
+					const auto j = nlohmann::json::parse(ev.text, nullptr, false);
+					if (j.is_array()) {
+						std::map<std::string, int>         perType;
+						std::map<std::string, std::string> names;
+						for (const auto& r : j) {
+							if (!r.is_object()) continue;
+							const auto type = r.contains("type") && r["type"].is_string() ? r["type"].get<std::string>() : std::string("?");
+							++perType[type];
+							if (type == "BOOK" || type == "MISC" || type == "OTHR") {
+								const auto name = r.contains("name") && r["name"].is_string() ? r["name"].get<std::string>() : std::string();
+								const auto id = r.contains("id") && r["id"].is_string() ? r["id"].get<std::string>() : std::string();
+								auto&      line = names[type];
+								if (line.size() < 6000) line += (line.empty() ? "" : " | ") + name + " (" + id + ")";
+							}
+						}
+						std::string counts;
+						for (const auto& [type, n] : perType) counts += (counts.empty() ? "" : ", ") + type + " " + Num(n);
+						m_host.Log("inventory types: " + counts);
+						for (const auto& [type, line] : names) m_host.Log("inventory " + type + ": " + line);
+					}
+				}
 				if (m_view == View::kGame) Show();
 			} else if (StartsWith(t, "gb:")) {
 				const auto id = t.substr(3);
