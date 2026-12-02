@@ -676,6 +676,7 @@ namespace Reader
 		else if (m_gameBooks.empty())
 			b.push_back(Block("p", T("Du trägst gerade keine Bücher oder Notizen bei dir.", "You carry no books or notes right now.")));
 		for (const auto& [id, name] : m_gameBooks) b.push_back(Link(Shorten(name, 60), "gb:" + id, "", ", \"icon\": \"E82D\""));
+		if (m_gameState >= 2) b.push_back(Link(T("Erneut suchen", "Look again"), "gamerefresh", "", ", \"icon\": \"E72C\""));
 		b.push_back(Block("note", T("Bücher aus Mods ohne Textdateien (.strings) kann das Handy nicht lesen.", "Books of mods without string files cannot be read.")));
 		return Page("game", T("Bücher aus dem Inventar", "Books you carry"), "lib", "", b);
 	}
@@ -840,7 +841,12 @@ namespace Reader
 			}
 			return 0;
 		case kFetch:
-			if (t == "inv") {
+			if (t == "inv" || t == "invall") {
+				// "invall": the whole inventory, asked when "inventory:BOOK" came back empty (an older phone may not
+				// filter by type); only its BOOK rows count
+				const bool all = t == "invall";
+				m_host.Log("inventory answer (" + t + ", " + (ev.value ? "ok" : "failed") + ", " + Num(static_cast<long long>(ev.text.size())) +
+						   " bytes): " + ev.text.substr(0, 300));
 				m_gameBooks.clear();
 				if (!ev.value) {
 					m_gameState = 3;
@@ -856,12 +862,19 @@ namespace Reader
 					if (rows->is_array()) {
 						for (const auto& r : *rows) {
 							if (!r.is_object() || !r.contains("id")) continue;
+							if (all && !(r.contains("type") && r["type"].is_string() && r["type"].get<std::string>() == "BOOK")) continue;
 							const auto id = r["id"].is_string() ? r["id"].get<std::string>() : std::string();
 							const auto name = r.contains("name") && r["name"].is_string() ? r["name"].get<std::string>() : id;
 							if (!id.empty()) m_gameBooks.emplace_back(id, name);
 						}
 					}
 				}
+				if (!all && m_gameState == 2 && m_gameBooks.empty()) {
+					m_gameState = 1;
+					m_host.Fetch("inventory", "invall");
+					return 0;
+				}
+				if (all) m_host.Log("inventory: " + Num(static_cast<long long>(m_gameBooks.size())) + " books in the whole inventory");
 				if (m_view == View::kGame) Show();
 			} else if (StartsWith(t, "gb:")) {
 				const auto id = t.substr(3);
@@ -985,6 +998,10 @@ namespace Reader
 		} else if (t == "settings") {
 			m_settingsFromSystem = false;
 			Go(View::kSettings, "push");
+		} else if (t == "gamerefresh") {
+			m_gameState = 1;
+			m_host.Fetch("inventory:BOOK", "inv");
+			Show();
 		} else if (t == "game") {
 			if (m_view == View::kLibrary || m_gameState != 2) {
 				m_gameState = 1;

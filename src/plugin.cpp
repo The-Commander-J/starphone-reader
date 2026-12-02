@@ -128,7 +128,11 @@ namespace
 
 		void Fetch(const std::string& a_key, const std::string& a_tag) override
 		{
-			if (HAS(Fetch)) g_api->Fetch(g_app, a_key.c_str(), a_tag.c_str());
+			if (!HAS(Fetch)) {
+				REX::WARN("fetch {}: this StarPhone version has no Fetch", a_key);
+				return;
+			}
+			if (const int32_t r = g_api->Fetch(g_app, a_key.c_str(), a_tag.c_str()); r != 0) REX::WARN("fetch {}: the phone refused it ({})", a_key, r);
 		}
 
 		void Dialog(const std::string& a_tag, const std::string& a_title, const std::string& a_text, const std::string& a_b0, const std::string& a_b1) override

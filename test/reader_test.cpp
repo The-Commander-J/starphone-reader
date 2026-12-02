@@ -443,6 +443,13 @@ namespace
 		app2.OnEvent(Link("lib"));
 		app2.OnEvent(Link("game"));
 		CHECK(!host2.fetches.empty() && host2.fetches.back().first == "inventory:BOOK");
+		// an empty BOOK list: the whole inventory is asked, and its BOOK rows are used
+		app2.OnEvent({ kFetch, "inv", 0, 1, "[]" });
+		CHECK(host2.fetches.back().first == "inventory" && host2.fetches.back().second == "invall");
+		app2.OnEvent({ kFetch, "invall", 0, 1, R"([{"id":"00000ABC","name":"Med Pack","type":"ALCH"},{"id":"0002B2B2","name":"Slate","type":"BOOK"}])" });
+		CHECK(host2.LinkTo("Slate") == "gb:0002B2B2" && host2.LinkTo("Med Pack").empty());
+		app2.OnEvent(Link("gamerefresh"));
+		CHECK(host2.fetches.back().first == "inventory:BOOK");
 		app2.OnEvent({ kFetch, "inv", 0, 1, R"([{"id":"0001A2B3","name":"Constellation Handbook","count":1}])" });
 		CHECK(host2.LinkTo("Constellation") == "gb:0001A2B3");
 		app2.OnEvent(Link("gb:0001A2B3"));
