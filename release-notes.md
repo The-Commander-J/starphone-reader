@@ -1,3 +1,8 @@
+## Neu in 0.3.2
+
+- **Sortieren nach „Neueste“**: Bücher, die zuletzt in den Ordner kamen, stehen vorn (in der Kachelansicht über die Kachel *Sortieren*, in der Liste über die Reiter).
+- **Kein eigener Hintergrund mehr**: Kachelansicht und Audio-Player sind jetzt durchsichtig, dahinter liegt der Hintergrund des Handys.
+
 ## Neu in 0.3.1
 
 - **Audio-Logs**: Der Text wird jetzt auch bei „Funk“-Szenen gefunden, wie sie Audio-Logs im Spiel nutzen. Zum Abspielen legt der Reader das Papyrus-Objekt der Szene selbst an, wenn das Spiel noch keins hat. In `StarPhoneReader.log` steht genauer, was gefunden wurde.

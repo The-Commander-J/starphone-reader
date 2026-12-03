@@ -647,6 +647,12 @@ namespace
 		// sort by author
 		app.OnEvent(Link("sort:2"));
 		CHECK(app.Library().front().meta.author == "Ada Example");
+		// newest first: each book got the time the library first saw it
+		app.OnEvent(Link("sort:3"));
+		CHECK(app.CurrentSettings().sort == 3 && app.Library().front().added > 0 && host.store.count("a:" + app.Library().front().key));
+		for (std::size_t i = 1; i < app.Library().size(); ++i) CHECK(app.Library()[i - 1].added >= app.Library()[i].added);
+		CHECK(host.page.find("Neueste") != std::string::npos);
+		app.OnEvent(Link("sort:2"));
 
 		// a deep link from SolNet, and a second app start keeps the progress
 		app.OnEvent({ kOpen, "book/Reihe/Logbuch.epub", 0, 0, "" });

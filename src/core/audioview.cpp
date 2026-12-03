@@ -73,11 +73,10 @@ namespace Reader
 
 	Image DrawAudio(const AudioView& v, int W, int H)
 	{
-		Canvas           c(W, H);
+		Canvas           c(W, H, true);  // see-through: the phone's background shows behind it
 		const TileLayout L = LayoutTiles(W, H);
 		const float      u = float(std::min(W, H));
 		const int        pad = L.pad;
-		c.VGradient(0, 0, W, H, kBgTop, kBgBottom);
 
 		// header: label with the stripe, title, the slate's header lines
 		int         y = int(float(H) * 0.03f);
@@ -240,7 +239,7 @@ namespace Reader
 			c.NoClip();
 			// fade the bottom edge
 			const int fade = std::min(rowH, std::max(0, area1 - area0) / 4);
-			for (int k = 0; k < fade; ++k) c.Fill(0, area1 - fade + k, W, 1, kBgBottom, float(k + 1) / float(fade + 1));
+			c.FadeOut(area1 - fade, area1);
 		}
 
 		DrawPrompts(c, v.prompts, L);

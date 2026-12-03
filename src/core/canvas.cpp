@@ -115,25 +115,41 @@ namespace Reader
 		return g_latin.ok || g_fallback.ok;
 	}
 
-	Canvas::Canvas(int a_w, int a_h)
+	Canvas::Canvas(int a_w, int a_h, bool a_clear)
 	{
 		m_img.w = std::max(1, a_w);
 		m_img.h = std::max(1, a_h);
-		m_img.rgba.assign(std::size_t(m_img.w) * std::size_t(m_img.h) * 4, 255);
+		m_img.rgba.assign(std::size_t(m_img.w) * std::size_t(m_img.h) * 4, a_clear ? 0 : 255);
 	}
 
 	void Canvas::Blend(int x, int y, Rgb c, float a)
 	{
 		if (x < 0 || y < 0 || x >= m_img.w || y >= m_img.h || y < m_clipY0 || y >= m_clipY1 || a <= 0.0f) return;
 		auto* p = &m_img.rgba[(std::size_t(y) * std::size_t(m_img.w) + std::size_t(x)) * 4];
-		if (a >= 1.0f) {
+		if (a >= 1.0f || p[3] == 0) {
 			p[0] = c.r, p[1] = c.g, p[2] = c.b;
-		} else {
-			p[0] = uint8_t(p[0] + (c.r - p[0]) * a);
-			p[1] = uint8_t(p[1] + (c.g - p[1]) * a);
-			p[2] = uint8_t(p[2] + (c.b - p[2]) * a);
+			p[3] = uint8_t(std::lround(std::min(1.0f, a) * 255.0f));
+			return;
 		}
-		p[3] = 255;
+		// "over": the colour on top of what is there, which may itself be see-through
+		const float da = float(p[3]) / 255.0f, oa = a + da * (1.0f - a);
+		const float k = da * (1.0f - a);
+		p[0] = uint8_t(std::lround((float(c.r) * a + float(p[0]) * k) / oa));
+		p[1] = uint8_t(std::lround((float(c.g) * a + float(p[1]) * k) / oa));
+		p[2] = uint8_t(std::lround((float(c.b) * a + float(p[2]) * k) / oa));
+		p[3] = uint8_t(std::lround(oa * 255.0f));
+	}
+
+	void Canvas::FadeOut(int a_y0, int a_y1)
+	{
+		const int y0 = std::max(0, a_y0), y1 = std::min(m_img.h, a_y1);
+		for (int y = y0; y < y1; ++y) {
+			const float keep = 1.0f - float(y - a_y0 + 1) / float(a_y1 - a_y0 + 1);
+			for (int x = 0; x < m_img.w; ++x) {
+				auto* p = &m_img.rgba[(std::size_t(y) * std::size_t(m_img.w) + std::size_t(x)) * 4];
+				p[3] = uint8_t(float(p[3]) * keep);
+			}
+		}
 	}
 
 	void Canvas::Clip(int a_y0, int a_y1)
@@ -375,9 +391,9 @@ namespace Reader
 
 	Image DrawTiles(const TileView& v, int W, int H)
 	{
-		Canvas           c(W, H);
+		// see-through: the phone's own background shows behind the picture
+		Canvas           c(W, H, true);
 		const TileLayout L = LayoutTiles(W, H);
-		c.VGradient(0, 0, W, H, kBgTop, kBgBottom);
 
 		// header: name, count, the four-colour stripe
 		const float hf = float(std::min(W, H)) * 0.075f;

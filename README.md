@@ -39,7 +39,7 @@ Data\SFSE\Plugins\StarPhoneReader\books\      <- hierhin kommen deine Bücher
 
 | Ansicht | Tasten |
 |---|---|
-| Bibliothek (Kacheln) | Cover im Raster: 3 pro Reihe, bei breiterem Bildschirm 4 oder 5 (folgt `screen_aspect` in PhoneTest.ini). Pfeiltasten wählen, Enter öffnet die Buchseite, Zurück verlässt die App. Unten steht das gewählte Buch mit Autor und Fortschritt. Am Ende: *Sortieren*, *Aus dem Inventar*, *Neu einlesen*, *Einstellungen* |
+| Bibliothek (Kacheln) | Cover im Raster: 3 pro Reihe, bei breiterem Bildschirm 4 oder 5 (folgt `screen_aspect` in PhoneTest.ini). Pfeiltasten wählen, Enter öffnet die Buchseite, Zurück verlässt die App. Unten steht das gewählte Buch mit Autor und Fortschritt. Am Ende: *Sortieren* (zuletzt gelesen, Titel, Autor, Neueste), *Aus dem Inventar*, *Neu einlesen*, *Einstellungen* |
 | Bibliothek (Liste) | Hoch / Runter wählen, Enter öffnet die Buchseite. Oben: *Weiterlesen* und die Sortierung (Zuletzt / Titel / Autor, mit Links / Rechts) |
 | Buchseite | Cover, Fortschritt, *Lesen*, *Inhaltsverzeichnis*, *Lesezeichen*, *Von vorn beginnen* |
 | Lesen | **Links / Rechts blättern**, Hoch / Runter scrollen, **Enter öffnet das Menü**, Zurück zur Buchseite |

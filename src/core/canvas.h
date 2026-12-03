@@ -35,7 +35,8 @@ namespace Reader
 	class Canvas
 	{
 	public:
-		Canvas(int a_w, int a_h);
+		// a_clear: start see-through (alpha 0) instead of opaque white
+		Canvas(int a_w, int a_h, bool a_clear = false);
 
 		int          W() const { return m_img.w; }
 		int          H() const { return m_img.h; }
@@ -62,6 +63,8 @@ namespace Reader
 		std::vector<std::string> Wrap(const std::string& a_utf8, float a_px, int a_maxW, int a_maxLines) const;
 		// one icon (Segoe Fluent Icons / MDL2 code point) centred at a_cx, a_cy; false if no icon font has it
 		bool Icon(uint32_t a_cp, int a_cx, int a_cy, float a_px, Rgb a_c);
+		// make rows a_y0 .. a_y1 fade out (alpha down to 0)
+		void FadeOut(int a_y0, int a_y1);
 		void FillCircle(int a_cx, int a_cy, float a_r, Rgb a_c, float a_alpha = 1.0f);
 
 	private:

@@ -7,6 +7,7 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -91,7 +92,7 @@ namespace Reader
 			const int  v = std::atoi(part.c_str() + eq + 1);
 			if (k == "size") size = std::clamp(v, 0, 3);
 			else if (k == "lang") language = std::clamp(v, 0, 2);
-			else if (k == "sort") sort = std::clamp(v, 0, 2);
+			else if (k == "sort") sort = std::clamp(v, 0, 3);
 			else if (k == "view") view = std::clamp(v, 0, 1);
 			else if (k == "widget") widget = v != 0;
 			else if (k == "solnet") solnet = v != 0;
@@ -171,6 +172,13 @@ namespace Reader
 			});
 		} else if (m_settings.sort == 1) {
 			std::stable_sort(m_lib.begin(), m_lib.end(), byTitle);
+		} else if (m_settings.sort == 3) {
+			// newest first: first seen by the library, then the file's time (books found in the same scan)
+			std::stable_sort(m_lib.begin(), m_lib.end(), [&](const LibraryEntry& a, const LibraryEntry& b) {
+				if (a.added != b.added) return a.added > b.added;
+				if (a.modified != b.modified) return a.modified > b.modified;
+				return byTitle(a, b);
+			});
 		} else {
 			std::stable_sort(m_lib.begin(), m_lib.end(), [&](const LibraryEntry& a, const LibraryEntry& b) {
 				const auto la = Lowered(a.meta.author), lb = Lowered(b.meta.author);
@@ -213,6 +221,9 @@ namespace Reader
 				if (ec || fo.e.rel.empty()) fo.e.rel = Utf8(f.filename());
 				std::replace(fo.e.rel.begin(), fo.e.rel.end(), '\\', '/');
 				fo.e.key = HashHex(Lower(fo.e.rel));
+				const auto mtime = std::filesystem::last_write_time(f, ec);
+				if (!ec) fo.e.modified = std::chrono::duration_cast<std::chrono::seconds>(mtime.time_since_epoch()).count();
+				ec.clear();
 				if (!ReadBookMeta(fo.e.path, fo.e.meta)) {
 					host.Log("library: skipped " + fo.e.rel + " (not a readable EPUB / TXT)");
 					continue;
@@ -242,6 +253,14 @@ namespace Reader
 				for (auto& fo : *found) {
 					m_host.SetImage("t" + fo.e.key, &fo.thumb);
 					LoadProgress(fo.e);
+					std::string added;
+					if (m_host.StoreGet("a:" + fo.e.key, added) && std::atoll(added.c_str()) > 0) {
+						fo.e.added = std::atoll(added.c_str());
+					} else {
+						fo.e.added = m_host.Now();
+						const auto v = Num(static_cast<long long>(fo.e.added));
+						m_host.StoreSet("a:" + fo.e.key, &v);
+					}
 					m_lib.push_back(std::move(fo.e));
 				}
 				SortLibrary();
@@ -531,8 +550,8 @@ namespace Reader
 				", \"thumb\": " + Json("mem:t" + last->key)));
 		}
 		if (m_lib.size() > 1) {
-			b.push_back("{ \"choice\": [" + Json(T("Zuletzt", "Recent")) + ", " + Json(T("Titel", "Title")) + ", " + Json(T("Autor", "Author")) +
-						"], \"to\": \"sort:{i}\", \"selected\": " + Num(m_settings.sort) + ", \"tabs\": true }");
+			b.push_back("{ \"choice\": [" + Json(T("Zuletzt", "Recent")) + ", " + Json(T("Titel", "Title")) + ", " + Json(T("Autor", "Author")) + ", " +
+						Json(T("Neueste", "Newest")) + "], \"to\": \"sort:{i}\", \"selected\": " + Num(m_settings.sort) + ", \"tabs\": true }");
 		}
 		for (const auto& e : m_lib) {
 			std::string sub = e.meta.author.empty() ? e.meta.format : Shorten(e.meta.author, 34);
@@ -736,7 +755,7 @@ namespace Reader
 			t.status = e.lastRead == 0 ? T("neu", "new") : e.fraction >= 0.995 ? T("gelesen", "finished") : Percent(e.fraction) + T(" gelesen", " read");
 			v.tiles.push_back(std::move(t));
 		}
-		const char* sorts[3][2] = { { "Zuletzt gelesen", "Recently read" }, { "Titel", "Title" }, { "Autor", "Author" } };
+		const char* sorts[4][2] = { { "Zuletzt gelesen", "Recently read" }, { "Titel", "Title" }, { "Autor", "Author" }, { "Neueste", "Newest" } };
 		const auto  sortName = T(sorts[m_settings.sort][0], sorts[m_settings.sort][1]);
 		v.tiles.push_back({ T("Sortieren", "Sort"), "", T("Jetzt: ", "Now: ") + sortName + T(" \xC2\xB7 Enter wechselt", " \xC2\xB7 Enter changes it"), 0, false, nullptr, 0xE8CB });
 		v.tiles.push_back({ T("Aus dem Inventar", "Books you carry"), "", T("Bücher und Notizen aus dem Spiel", "Books and notes from the game"), 0, false, nullptr, 0xE82D });
@@ -792,7 +811,7 @@ namespace Reader
 		}
 		switch (m_tileSel - books) {
 		case kSortTile:
-			m_settings.sort = (m_settings.sort + 1) % 3;
+			m_settings.sort = (m_settings.sort + 1) % 4;
 			SaveSettings();
 			SortLibrary();
 			RedrawTiles();
@@ -983,7 +1002,7 @@ namespace Reader
 			m_selKey = t.substr(9);
 			OpenBook(m_selKey, View::kRead, -1);
 		} else if (StartsWith(t, "sort:")) {
-			m_settings.sort = std::clamp(std::atoi(t.c_str() + 5), 0, 2);
+			m_settings.sort = std::clamp(std::atoi(t.c_str() + 5), 0, 3);
 			SaveSettings();
 			SortLibrary();
 			Show();

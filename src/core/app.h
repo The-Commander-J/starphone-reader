@@ -21,7 +21,7 @@
 namespace Reader
 {
 	inline constexpr const char* kAppId = "commanderj.reader";
-	inline constexpr const char* kVersion = "0.3.1";
+	inline constexpr const char* kVersion = "0.3.2";
 
 	// the phone's event numbers (StarPhoneAPI.h)
 	enum EventType { kOpen = 1, kClose = 2, kLink = 3, kKey = 4, kLanguage = 5, kPhone = 6, kText = 7, kDialog = 8, kTimer = 9, kFetch = 10 };
@@ -95,13 +95,15 @@ namespace Reader
 		int         para = 0;
 		double      fraction = 0.0;
 		int64_t     lastRead = 0;
+		int64_t     added = 0;     // when the library first saw it (seconds; saved as "a:<key>")
+		int64_t     modified = 0;  // the file's time (only for ordering)
 	};
 
 	struct Settings
 	{
 		int  size = 1;      // 0 small, 1 normal, 2 large, 3 extra large
 		int  language = 0;  // 0 automatic, 1 German, 2 English
-		int  sort = 0;      // 0 recently read, 1 title, 2 author
+		int  sort = 0;      // 0 recently read, 1 title, 2 author, 3 newest (recently added)
 		int  view = 0;      // library: 0 tiles, 1 list
 		bool widget = true;
 		bool solnet = true;
