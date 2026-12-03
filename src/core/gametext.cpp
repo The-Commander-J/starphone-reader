@@ -564,7 +564,10 @@ namespace Reader
 		if (book->headerRight && LookupString(a_dataDir, a_plugin, a_lang, ".strings", book->headerRight, s)) a_out.headerRight = OneLine(s, a_player);
 
 		// the scene's dialogue actions, in the order of their phases: ANAM (type) ... ANAM (end) each
-		if (!LoadDialogue(*info)) return true;  // no transcript, but it can still play
+		if (!LoadDialogue(*info)) {
+			a_error = "the dialogue of " + a_plugin + " could not be read";
+			return true;  // no transcript, but it can still play
+		}
 		const auto scene = info->scenes.find(book->scene);
 		if (scene == info->scenes.end()) {
 			a_error = "scene " + FormHex(book->scene) + " is not in " + a_plugin;
@@ -572,13 +575,18 @@ namespace Reader
 		}
 		PluginFile  f;
 		std::string err, data;
-		if (!f.Open(info->path, err) || !f.RecordData(scene->second, data)) return true;
+		if (!f.Open(info->path, err) || !f.RecordData(scene->second, data)) {
+			a_error = "the scene record could not be read: " + err;
+			return true;
+		}
+		const std::size_t sceneBytes = data.size();
 		struct Action
 		{
 			uint32_t phase = 0, order = 0, topic = 0;
 		};
 		std::vector<Action> actions;
 		bool                inAction = false, phaseSet = false;
+		std::map<int, int>  types;
 		uint16_t            type = 0;
 		Action              cur;
 		ForFields(data, [&](const char* a_type, const char* a_p, std::size_t a_n) {
@@ -591,12 +599,13 @@ namespace Reader
 					cur = { 0, uint32_t(actions.size()), 0 };
 				} else {
 					inAction = false;
-					if (type == 0 && cur.topic) actions.push_back(cur);
+					++types[type];
+					if ((type == 0 || type == 5) && cur.topic) actions.push_back(cur);  // dialogue, radio
 				}
 			} else if (inAction && Is(a_type, "SNAM") && a_n == 4 && !phaseSet) {
 				cur.phase = U32(a_p);
 				phaseSet = true;
-			} else if (inAction && type == 0 && Is(a_type, "DATA") && a_n == 4 && !cur.topic) {
+			} else if (inAction && (type == 0 || type == 5) && Is(a_type, "DATA") && a_n == 4 && !cur.topic) {
 				cur.topic = U32(a_p);
 			}
 			return true;
@@ -605,22 +614,29 @@ namespace Reader
 
 		// each topic's INFO records: their responses (NAM1, from the .ilstrings), in file order
 		double at = 0.0;
+		int    topicsFound = 0, infoCount = 0, responses = 0, missing = 0;
 		for (const auto& a : actions) {
 			const auto g = info->topics.find(a.topic);
 			if (g == info->topics.end()) continue;
+			++topicsFound;
 			std::vector<uint64_t> infos;
 			auto                  onGroup = [](const char*, uint64_t) { return false; };
 			auto                  onRecord = [&](const char* h, uint64_t rat) {
                 if (Is(h, "INFO")) infos.push_back(rat);
 			};
 			f.Walk(g->second.first + 24, g->second.first + g->second.second, onRecord, onGroup);
+			infoCount += int(infos.size());
 			for (const auto rat : infos) {
 				if (!f.RecordData(rat, data)) continue;
 				ForFields(data, [&](const char* a_type, const char* a_p, std::size_t a_n) {
 					if (!Is(a_type, "NAM1")) return true;
+					++responses;
 					std::string text;
 					if (info->localized && a_n == 4) {
-						if (!LookupString(a_dataDir, a_plugin, a_lang, ".ilstrings", U32(a_p), text)) return true;
+						if (!LookupString(a_dataDir, a_plugin, a_lang, ".ilstrings", U32(a_p), text)) {
+							++missing;
+							return true;
+						}
 					} else {
 						text.assign(a_p, strnlen(a_p, a_n));
 					}
@@ -637,6 +653,13 @@ namespace Reader
 			}
 		}
 		a_out.total = at;
+		// what was found on the way, for the log
+		std::string t;
+		for (const auto& [k, n] : types) t += (t.empty() ? "" : ",") + std::to_string(k) + ":" + std::to_string(n);
+		a_out.debug = "index " + std::to_string(info->scenes.size()) + " scenes / " + std::to_string(info->topics.size()) + " topics; scene " +
+					  std::to_string(sceneBytes) + " bytes, action types {" + t + "}, " + std::to_string(actions.size()) + " spoken, " +
+					  std::to_string(topicsFound) + " topics found, " + std::to_string(infoCount) + " INFO, " + std::to_string(responses) +
+					  " responses, " + std::to_string(missing) + " without text";
 		return true;
 	}
 

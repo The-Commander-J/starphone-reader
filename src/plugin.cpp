@@ -11,6 +11,8 @@
 #include "RE/A/Array.h"
 #include "RE/I/IVirtualMachine.h"
 #include "RE/O/Object.h"
+#include "RE/O/ObjectTypeInfo.h"
+#include "RE/V/VirtualMachine.h"
 #include "RE/S/Struct.h"
 #include "RE/T/TESFile.h"
 #include "RE/V/Variable.h"
@@ -205,12 +207,26 @@ namespace
 			REX::WARN("scene {:08X}: no script handle", a_id);
 			return false;
 		}
-		RE::BSTSmartPointer<RE::BSScript::Object>                        object;
-		const bool                                                       bound = vm->FindBoundObject(handle, "Scene", true, object, false);
+		// the scene's script object: the one bound to it, else a new "Scene" object bound to its handle (what
+		// CommonLibSF's PackVariable does for a form passed to Papyrus)
+		RE::BSTSmartPointer<RE::BSScript::Object>         object;
+		RE::BSTSmartPointer<RE::BSScript::ObjectTypeInfo> typeInfo;
+		bool                                              bound = vm->FindBoundObject(handle, "Scene", true, object, false) && object;
+		bool                                              created = false;
+		if (!bound) {
+			const auto vmInt = RE::BSScript::Internal::VirtualMachine::GetSingleton();
+			if (vmInt && vm->GetScriptObjectType(type, typeInfo) && typeInfo && vm->CreateObject(typeInfo->name, object) && object) {
+				vmInt->BindObject(object, handle, false);
+				created = true;
+			} else {
+				object.reset();
+			}
+		}
 		const RE::BSFixedString                                          className("Scene"), function(a_function);
 		const RE::BSTThreadScrapFunction<bool(RE::BSScrapArray<RE::BSScript::Variable>&)> args = [](RE::BSScrapArray<RE::BSScript::Variable>&) { return true; };
-		const bool ok = bound && object ? vm->DispatchMethodCall(object, function, args, a_callback, 0) : vm->DispatchMethodCall(handle, className, function, args, a_callback, 0);
-		if (a_log || !ok) REX::INFO("scene {:08X}: Scene.{}() {} (script object {})", a_id, a_function, ok ? "sent" : "refused", bound ? "found" : "none");
+		const bool ok = object ? vm->DispatchMethodCall(object, function, args, a_callback, 0) : vm->DispatchMethodCall(handle, className, function, args, a_callback, 0);
+		if (a_log || !ok)
+			REX::INFO("scene {:08X}: Scene.{}() {} (script object {})", a_id, a_function, ok ? "sent" : "refused", bound ? "found" : created ? "created" : "none");
 		return ok;
 	}
 

@@ -1156,6 +1156,7 @@ namespace Reader
 	void App::InstallAudio(const std::string& a_id, const std::string& a_name, const AudioLog& a_log, const std::string& a_error)
 	{
 		if (!a_error.empty()) m_host.Log("audio log " + a_id + ": " + a_error);
+		if (!a_log.debug.empty()) m_host.Log("audio log " + a_id + ": " + a_log.debug);
 		m_host.Log("audio log " + a_id + ": scene " + HexId(a_log.scene) + ", " + Num(static_cast<long long>(a_log.lines.size())) + " lines, about " +
 				   Num(static_cast<long long>(a_log.total)) + " s");
 		if (a_id != m_audioId) {

@@ -70,6 +70,7 @@ namespace Reader
 		uint32_t               scene = 0;  // form id at run time (0: unknown)
 		std::vector<AudioLine> lines;      // the scene's dialogue in order; may be empty
 		double                 total = 0.0;
+		std::string            debug;  // what the transcript search found (for the log)
 	};
 	bool IsAudioLog(const std::string& a_dataDirUtf8, const std::string& a_plugin, uint32_t a_formId);
 	// false if it is no audio log; true with an empty transcript if the dialogue could not be found (a_error says why)

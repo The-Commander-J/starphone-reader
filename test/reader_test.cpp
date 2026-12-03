@@ -338,7 +338,7 @@ namespace
 				   Sub("ENAM", Id4(phase)) + Sub("DATA", Id4(topic)) + Sub("SNAM", Id4(0x40000000)) + Sub("ANAM", "");
 		};
 		const std::string scene = Rec("SCEN", 0x3A0100,
-			Sub("EDID", "LogScene") + Sub("HNAM", "") + Sub("NAM0", std::string("p") + '\0') + Sub("HNAM", "") + action(0, 1, 0x3A0302) +
+			Sub("EDID", "LogScene") + Sub("HNAM", "") + Sub("NAM0", std::string("p") + '\0') + Sub("HNAM", "") + action(5, 1, 0x3A0302) +
 				action(3, 0, 0x3A0399) + action(0, 0, 0x3A0301),
 			true);
 		const std::string quest = Grup("QUST", Rec("QUST", 0x3A0200, Sub("EDID", "Q"), false) +

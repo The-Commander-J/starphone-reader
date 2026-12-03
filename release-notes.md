@@ -1,3 +1,7 @@
+## Neu in 0.3.1
+
+- **Audio-Logs**: Der Text wird jetzt auch bei „Funk“-Szenen gefunden, wie sie Audio-Logs im Spiel nutzen. Zum Abspielen legt der Reader das Papyrus-Objekt der Szene selbst an, wenn das Spiel noch keins hat. In `StarPhoneReader.log` steht genauer, was gefunden wurde.
+
 ## Neu in 0.3.0
 
 - **Audio-Logs abspielen (Versuch)**: Audio-Logs im Inventar haben jetzt ein Lautsprecher-Symbol und öffnen einen eigenen Player mit Wellenform in den Constellation-Farben, Fortschritt, Play/Stopp-Taste und mitlaufendem Text. Enter startet und stoppt die Aufnahme. Die Aufnahme läuft weiter, wenn du den Player verlässt.
