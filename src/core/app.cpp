@@ -80,7 +80,7 @@ namespace Reader
 	std::string Settings::Save() const
 	{
 		return "size=" + Num(size) + ";lang=" + Num(language) + ";sort=" + Num(sort) + ";view=" + Num(view) + ";widget=" + (widget ? "1" : "0") +
-		       ";solnet=" + (solnet ? "1" : "0");
+		       ";solnet=" + (solnet ? "1" : "0") + ";gsort=" + Num(gameSort);
 	}
 
 	void Settings::Load(const std::string& a_text)
@@ -96,6 +96,7 @@ namespace Reader
 			else if (k == "view") view = std::clamp(v, 0, 1);
 			else if (k == "widget") widget = v != 0;
 			else if (k == "solnet") solnet = v != 0;
+			else if (k == "gsort") gameSort = std::clamp(v, 0, 1);
 		}
 	}
 
@@ -143,6 +144,7 @@ namespace Reader
 	{
 		std::string s;
 		if (m_host.StoreGet("settings", s)) m_settings.Load(s);
+		m_host.Subscribe("item_added");  // to know when a book or note comes into the inventory
 		Show();
 		Scan();
 	}
@@ -709,12 +711,18 @@ namespace Reader
 		else if (m_gameState == 3) b.push_back(Block("p", T("Das Inventar konnte nicht gelesen werden: ", "The inventory could not be read: ") + m_gameError));
 		else if (m_gameBooks.empty())
 			b.push_back(Block("p", T("Du trägst gerade keine Bücher oder Notizen bei dir.", "You carry no books or notes right now.")));
+		if (m_gameBooks.size() > 1)
+			b.push_back("{ \"choice\": [" + Json(T("Neueste", "Newest")) + ", " + Json(T("Name", "Name")) + "], \"to\": \"gsort:{i}\", \"selected\": " +
+						Num(m_settings.gameSort) + ", \"tabs\": true }");
 		for (const auto& [id, name] : m_gameBooks) {
+			const bool fresh = m_gameNew.count(id) != 0;
 			if (IsAudioId(id))
-				b.push_back(Link(Shorten(name, 60), "gb:" + id, m_audioPlaying && id == m_audioId ? T("Audio-Log \xC2\xB7 läuft", "Audio log \xC2\xB7 playing") : T("Audio-Log", "Audio log"),
+				b.push_back(Link(Shorten(name, 60), "gb:" + id,
+					(m_audioPlaying && id == m_audioId ? T("Audio-Log \xC2\xB7 läuft", "Audio log \xC2\xB7 playing") : T("Audio-Log", "Audio log")) +
+						(fresh ? T(" \xC2\xB7 neu", " \xC2\xB7 new") : ""),
 					", \"icon\": \"E8D6\""));
 			else
-				b.push_back(Link(Shorten(name, 60), "gb:" + id, "", ", \"icon\": \"E82D\""));
+				b.push_back(Link(Shorten(name, 60), "gb:" + id, fresh ? T("neu", "new") : "", ", \"icon\": \"E82D\""));
 		}
 		if (m_gameState >= 2) b.push_back(Link(T("Erneut suchen", "Look again"), "gamerefresh", "", ", \"icon\": \"E72C\""));
 		b.push_back(Block("note", T("Bücher aus Mods ohne Textdateien (.strings) kann das Handy nicht lesen.", "Books of mods without string files cannot be read.")));
@@ -850,6 +858,29 @@ namespace Reader
 		case kClose:
 			m_host.SetTimer("audio", 0);
 			return 0;
+		case kTopic:
+			if (t == "item_added") {
+				// a book or note picked up now: it goes to the top of "newest"
+				const auto j = nlohmann::json::parse(ev.text, nullptr, false);
+				bool       any = false;
+				if (j.is_array()) {
+					for (const auto& r : j) {
+						if (!r.is_object() || !r.contains("id") || !r["id"].is_string()) continue;
+						const auto     id = r["id"].get<std::string>();
+						GameBookSource src;
+						const bool     typed = r.contains("type") && r["type"].is_string() && r["type"].get<std::string>() == "BOOK";
+						if (!typed && !m_host.GameBook(id, src)) continue;
+						const auto now = Num(static_cast<long long>(m_host.Now()));
+						m_host.StoreSet("i:" + id, &now);
+						any = true;
+					}
+				}
+				if (any && m_view == View::kGame) {
+					m_gameState = 1;
+					m_host.Fetch("inventory:BOOK", "inv");
+				}
+			}
+			return 0;
 		case kTimer:
 			if (t == "audio") {
 				if (m_view != View::kAudio) {
@@ -945,7 +976,6 @@ namespace Reader
 				}
 				if (all) {
 					m_host.Log("inventory: " + Num(static_cast<long long>(m_gameBooks.size())) + " books in the whole inventory");
-					std::sort(m_gameBooks.begin(), m_gameBooks.end(), [](const auto& a, const auto& b) { return Lower(a.second) < Lower(b.second); });
 					// what the inventory holds instead: items per type, and every name of the types books could hide in
 					const auto j = nlohmann::json::parse(ev.text, nullptr, false);
 					if (j.is_array()) {
@@ -967,6 +997,12 @@ namespace Reader
 						m_host.Log("inventory types: " + counts);
 						for (const auto& [type, line] : names) m_host.Log("inventory " + type + ": " + line);
 					}
+				}
+				if (m_gameState == 2) {
+					std::vector<std::string> order;
+					for (const auto& [id, name] : m_gameBooks) order.push_back(id);
+					NoteGameTimes(order);
+					SortGameBooks();
 				}
 				CheckAudioIds();
 				if (m_view == View::kGame) Show();
@@ -1059,6 +1095,11 @@ namespace Reader
 		} else if (StartsWith(t, "view:")) {
 			m_settings.view = std::clamp(std::atoi(t.c_str() + 5), 0, 1);
 			SaveSettings();
+			Show();
+		} else if (StartsWith(t, "gsort:")) {
+			m_settings.gameSort = std::clamp(std::atoi(t.c_str() + 6), 0, 1);
+			SaveSettings();
+			SortGameBooks();
 			Show();
 		} else if (StartsWith(t, "lang:")) {
 			m_settings.language = std::clamp(std::atoi(t.c_str() + 5), 0, 2);
@@ -1260,6 +1301,53 @@ namespace Reader
 					RedrawAudio();
 				}
 			};
+		});
+	}
+
+	// ---- books you carry: newest first ----
+
+	void App::NoteGameTimes(const std::vector<std::string>& a_order)
+	{
+		// when each book came in: from the item_added topic, else the first time the reader saw it in the inventory.
+		// Books seen for the first time together are ordered as the inventory lists them (later = newer).
+		const int64_t now = m_host.Now();
+		std::string   v;
+		int64_t       lastLook = 0;
+		if (m_host.StoreGet("gv", v)) lastLook = std::atoll(v.c_str());
+		std::map<std::string, int64_t> times;
+		m_gameNew.clear();
+		for (std::size_t i = 0; i < a_order.size(); ++i) {
+			const auto& id = a_order[i];
+			int64_t     t = 0;
+			if (m_host.StoreGet("i:" + id, v)) t = std::atoll(v.c_str());
+			if (t <= 0) {
+				t = now;
+				const auto s = Num(static_cast<long long>(t));
+				m_host.StoreSet("i:" + id, &s);
+				if (lastLook > 0) m_gameNew.insert(id);  // not on the very first look: then everything would be "new"
+			} else if (lastLook > 0 && t > lastLook) {
+				m_gameNew.insert(id);
+			}
+			times[id] = t * 100000 + int64_t(i);  // same second: the inventory's order
+		}
+		// books no longer carried are forgotten (picked up again later, they count as new)
+		for (const auto& [id, t] : m_gameTimes)
+			if (!times.count(id)) m_host.StoreSet("i:" + id, nullptr);
+		m_gameTimes = std::move(times);
+		const auto s = Num(static_cast<long long>(now));
+		m_host.StoreSet("gv", &s);
+	}
+
+	void App::SortGameBooks()
+	{
+		if (m_settings.gameSort == 1) {
+			std::stable_sort(m_gameBooks.begin(), m_gameBooks.end(), [](const auto& a, const auto& b) { return Lower(a.second) < Lower(b.second); });
+			return;
+		}
+		std::stable_sort(m_gameBooks.begin(), m_gameBooks.end(), [this](const auto& a, const auto& b) {
+			const auto ta = m_gameTimes.count(a.first) ? m_gameTimes.at(a.first) : 0, tb = m_gameTimes.count(b.first) ? m_gameTimes.at(b.first) : 0;
+			if (ta != tb) return ta > tb;
+			return Lower(a.second) < Lower(b.second);
 		});
 	}
 }

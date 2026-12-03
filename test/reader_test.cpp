@@ -131,6 +131,8 @@ namespace
 			return sceneOk;
 		}
 		void    SetTimer(const std::string& tag, int ms) override { timers[tag] = ms; }
+		std::vector<std::string> topics;
+		void    Subscribe(const std::string& t) override { topics.push_back(t); }
 		int     sceneState = -1;
 		int     SceneState(uint32_t) override { return sceneState; }
 		int64_t NowMs() override { return nowMs; }
@@ -719,6 +721,33 @@ namespace
 		CHECK(app2.CurrentView() == App::View::kRead && host2.Has("p", "Second line.") && host2.json["back"] == "game");
 		app2.OnEvent(Link("game"));
 		CHECK(app2.CurrentView() == App::View::kGame);
+
+		// newest first: on the first look in inventory order (later = newer), then what came in since on top, marked
+		CHECK(std::find(host2.topics.begin(), host2.topics.end(), "item_added") != host2.topics.end());
+		host2.books["00000B01"] = { "Starfield.esm", 0 };
+		host2.books["00000B02"] = { "Starfield.esm", 0 };
+		host2.books["00000B03"] = { "Starfield.esm", 0 };
+		app2.OnEvent(Link("gamerefresh"));
+		app2.OnEvent({ kFetch, "inv", 0, 1, R"([{"id":"00000B01","name":"Alpha","type":"OTHR"},{"id":"00000B02","name":"Beta","type":"OTHR"}])" });
+		app2.OnEvent({ kFetch, "invall", 0, 1, R"([{"id":"00000B01","name":"Alpha","type":"OTHR"},{"id":"00000B02","name":"Beta","type":"OTHR"}])" });
+		auto order = [&]() {
+			std::vector<std::string> names;
+			for (const auto& b : host2.json["blocks"])
+				if (b.contains("to") && b["to"].is_string() && StartsWith(b["to"].get<std::string>(), "gb:")) names.push_back(b["link"]);
+			return names;
+		};
+		CHECK(order() == std::vector<std::string>({ "Beta", "Alpha" }));
+		host2.now += 10;
+		app2.OnEvent({ kTopic, "item_added", 0, 0, R"([{"id":"00000B03","name":"Gamma","type":"OTHR","count":1},{"id":"0000000A","name":"Digipick","type":"MISC","count":1}])" });
+		CHECK(host2.store.count("i:00000B03") && !host2.store.count("i:0000000A"));
+		app2.OnEvent({ kFetch, "inv", 0, 1, "[]" });
+		app2.OnEvent({ kFetch, "invall", 0, 1,
+			R"([{"id":"00000B01","name":"Alpha","type":"OTHR"},{"id":"00000B03","name":"Gamma","type":"OTHR"},{"id":"00000B02","name":"Beta","type":"OTHR"}])" });
+		CHECK(order() == std::vector<std::string>({ "Gamma", "Beta", "Alpha" }));
+		CHECK(host2.page.find("\"neu\"") != std::string::npos);
+		app2.OnEvent(Link("gsort:1"));
+		CHECK(order() == std::vector<std::string>({ "Alpha", "Beta", "Gamma" }) && app2.CurrentSettings().gameSort == 1);
+		app2.OnEvent(Link("gsort:0"));
 
 		// an audio log: found as one, played through its scene, drawn as a player
 		host2.books["003A0001"] = { "Starfield.esm", 0 };

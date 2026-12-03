@@ -379,6 +379,12 @@ namespace
 
 		int64_t NowMs() override { return SteadyMs(); }
 
+		void Subscribe(const std::string& a_topic) override
+		{
+			if (!HAS(Subscribe)) return;
+			if (g_api->Subscribe(g_app, a_topic.c_str(), 1) != 0) REX::WARN("the phone does not know the topic {}", a_topic);
+		}
+
 		std::string GameDataDir() override { return Absolute("Data"); }
 
 		std::string GameLanguage() override

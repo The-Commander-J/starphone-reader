@@ -1,3 +1,8 @@
+## Neu in 0.3.3
+
+- **Bücher aus dem Inventar: Neueste zuerst**: Frisch eingesammelte Bücher, Notizen und Audio-Logs stehen jetzt ganz oben und sind mit „neu“ markiert. Über die Reiter oben lässt sich auf „Name“ umschalten.
+- Beim allerersten Öffnen kennt der Reader noch nicht, wann du etwas eingesammelt hast. Dann gilt die Reihenfolge des Spiel-Inventars. Ab dann merkt er es sich.
+
 ## Neu in 0.3.2
 
 - **Sortieren nach „Neueste“**: Bücher, die zuletzt in den Ordner kamen, stehen vorn (in der Kachelansicht über die Kachel *Sortieren*, in der Liste über die Reiter).

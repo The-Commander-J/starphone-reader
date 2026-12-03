@@ -13,6 +13,7 @@
 
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <memory>
 #include <set>
 #include <string>
@@ -21,10 +22,10 @@
 namespace Reader
 {
 	inline constexpr const char* kAppId = "commanderj.reader";
-	inline constexpr const char* kVersion = "0.3.2";
+	inline constexpr const char* kVersion = "0.3.3";
 
 	// the phone's event numbers (StarPhoneAPI.h)
-	enum EventType { kOpen = 1, kClose = 2, kLink = 3, kKey = 4, kLanguage = 5, kPhone = 6, kText = 7, kDialog = 8, kTimer = 9, kFetch = 10 };
+	enum EventType { kOpen = 1, kClose = 2, kLink = 3, kKey = 4, kLanguage = 5, kPhone = 6, kText = 7, kDialog = 8, kTimer = 9, kFetch = 10, kTopic = 12 };
 	enum KeyCode { kUp = 1, kDown = 2, kLeft = 3, kRight = 4, kEnter = 5, kBack = 6 };
 
 	struct Event
@@ -75,6 +76,8 @@ namespace Reader
 		// kTimer events with target a_tag every a_ms milliseconds; 0 stops them
 		virtual void    SetTimer(const std::string& /*a_tag*/, int /*a_ms*/) {}
 		virtual int64_t NowMs() { return Now() * 1000; }
+		// kTopic events for a phone topic ("item_added")
+		virtual void Subscribe(const std::string& /*a_topic*/) {}
 
 		// the pixels a canvas page fills (the phone's screen under its status bar); the default is the upright
 		// 756 x 1332 screen
@@ -107,6 +110,7 @@ namespace Reader
 		int  view = 0;      // library: 0 tiles, 1 list
 		bool widget = true;
 		bool solnet = true;
+		int  gameSort = 0;  // books you carry: 0 newest first, 1 by name
 
 		std::string Save() const;
 		void        Load(const std::string& a_text);
@@ -196,6 +200,8 @@ namespace Reader
 		void   AudioToggle();
 		double AudioTime() const;
 		void   CheckAudioIds();
+		void   SortGameBooks();
+		void   NoteGameTimes(const std::vector<std::string>& a_inventoryOrder);
 
 	public:
 		bool AudioPlaying() const { return m_audioPlaying; }
@@ -233,6 +239,8 @@ namespace Reader
 		std::string           m_message;
 
 		std::vector<std::pair<std::string, std::string>> m_gameBooks;  // (form id, name)
+		std::map<std::string, int64_t>                   m_gameTimes;  // form id -> when it came into the inventory (as far as known)
+		std::set<std::string>                            m_gameNew;    // came in since the list was looked at before
 		int                                              m_gameState = 0;  // 0 not asked, 1 asking, 2 got, 3 failed
 		std::string                                      m_gameError;
 
