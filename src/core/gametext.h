@@ -42,7 +42,18 @@ namespace Reader
 	// -> a_player or "…", entities decoded, "[pagebreak]" starts a page
 	std::vector<std::string> CleanBookText(const std::string& a_markup, const std::string& a_player);
 
-	// all of it: the pages of a book's text, trying a_lang first and English second
-	bool ReadGameBookPages(const std::string& a_dataDirUtf8, const std::string& a_plugin, uint32_t a_textId, const std::string& a_lang,
-		const std::string& a_player, std::vector<std::string>& a_pages, std::string& a_error);
+	// the DESC of a BOOK record, read from the plugin file itself (Data\<plugin>): the string id in a localized plugin,
+	// else the text. a_formId is the id at run time; its load-order byte is ignored. The BOOK group is cached per plugin.
+	struct BookDesc
+	{
+		bool        found = false;
+		uint32_t    textId = 0;  // localized plugin
+		std::string text;        // otherwise
+	};
+	BookDesc PluginBookDesc(const std::string& a_dataDirUtf8, const std::string& a_plugin, uint32_t a_formId, std::string& a_error);
+
+	// all of it: the pages of a book's text, trying a_lang first and English second. The text id comes from the plugin
+	// file (PluginBookDesc); a_textId (from the game's memory) is the second choice.
+	bool ReadGameBookPages(const std::string& a_dataDirUtf8, const std::string& a_plugin, uint32_t a_formId, uint32_t a_textId,
+		const std::string& a_lang, const std::string& a_player, std::vector<std::string>& a_pages, std::string& a_error);
 }

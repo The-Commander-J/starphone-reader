@@ -236,7 +236,7 @@ namespace
 			const unsigned long id = std::strtoul(a_formId.c_str(), &end, 16);
 			if (a_formId.empty() || !end || *end || id == 0) return false;
 			RawBook raw;
-			if (!ReadRawBook(RE::TESForm::LookupByID(std::uint32_t(id)), &raw) || raw.type != kFormTypeBook || raw.textId == 0) return false;
+			if (!ReadRawBook(RE::TESForm::LookupByID(std::uint32_t(id)), &raw) || raw.type != kFormTypeBook) return false;
 			std::string owner = raw.owner;
 			if (!IsPluginName(owner)) owner = (id >> 24) == 0 ? "Starfield.esm" : std::string();
 			if (owner.empty()) {
@@ -245,6 +245,7 @@ namespace
 			}
 			a_source.plugin = owner;
 			a_source.textId = raw.textId;
+			REX::INFO("book {}: text in {} (id in memory {:08X})", a_formId, owner, raw.textId);
 			return true;
 		}
 

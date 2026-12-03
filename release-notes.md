@@ -1,3 +1,7 @@
+## Neu in 0.2.6
+
+- **Bücher aus dem Inventar lesen**: Der Reader holt die Textnummer eines Buchs jetzt direkt aus der Spieldatei (z. B. `Starfield.esm`). In 0.2.5 kam die Meldung „not in the strings of Starfield.esm“, weil die Nummer aus dem Speicher des Spiels nicht stimmte.
+
 ## Neu in 0.2.5
 
 - **Bücher aus dem Inventar**: Notizen und Bücher (z. B. „Frankenstein“) werden jetzt gefunden und ganz gelesen. StarPhone 1.4.2 erkennt Bücher nicht richtig (es meldet sie als „OTHR“), deshalb liest der Reader den Text jetzt selbst aus den Spieldateien.

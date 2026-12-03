@@ -219,6 +219,60 @@ namespace
 		return o + records + blobs + names;
 	}
 
+	// a plugin file: TES4 (+ masters), a WEAP group to skip, the BOOK group (records plain or zlib-packed)
+	std::string Sub(const char* a_type, const std::string& a_data)
+	{
+		std::string o(a_type, 4);
+		const uint16_t n = uint16_t(a_data.size());
+		o.append(reinterpret_cast<const char*>(&n), 2);
+		return o + a_data;
+	}
+	std::string Rec(const char* a_type, uint32_t a_id, std::string a_data, bool a_zip)
+	{
+		uint32_t flags = 0;
+		if (a_zip) {
+			uLongf      n = compressBound(uLong(a_data.size()));
+			std::string z(n, '\0');
+			compress(reinterpret_cast<Bytef*>(z.data()), &n, reinterpret_cast<const Bytef*>(a_data.data()), uLong(a_data.size()));
+			z.resize(n);
+			std::string d;
+			Put32(d, uint32_t(a_data.size()));
+			a_data = d + z;
+			flags = 0x00040000;
+		}
+		std::string o(a_type, 4);
+		Put32(o, uint32_t(a_data.size()));
+		Put32(o, flags);
+		Put32(o, a_id);
+		Put32(o, 0);
+		Put32(o, 0);
+		return o + a_data;
+	}
+	std::string Grup(const char* a_label, const std::string& a_body)
+	{
+		std::string o = "GRUP";
+		Put32(o, uint32_t(a_body.size() + 24));
+		o.append(a_label, 4);
+		Put32(o, 0);
+		Put32(o, 0);
+		Put32(o, 0);
+		return o + a_body;
+	}
+	std::string Id4(uint32_t a_v)
+	{
+		std::string o;
+		Put32(o, a_v);
+		return o;
+	}
+	std::string Plugin(bool a_localized, int a_masters, const std::string& a_books)
+	{
+		std::string tes4 = Sub("HEDR", std::string(12, '\0'));
+		for (int i = 0; i < a_masters; ++i) tes4 += Sub("MAST", "Starfield.esm" + std::string(1, '\0')) + Sub("DATA", std::string(8, '\0'));
+		std::string o = Rec("TES4", 0, tes4, false);
+		o[8] = a_localized ? char(0x81) : char(0x01);
+		return o + Grup("WEAP", Rec("WEAP", 0x10, Sub("EDID", "gun"), false)) + Grup("BOOK", a_books);
+	}
+
 	void TestGameText()
 	{
 		const auto data = g_scratch / "Data";
@@ -229,11 +283,21 @@ namespace
 															  { "strings/other_en.dlstrings", "zz" } }));
 		std::vector<std::string> pages;
 		std::string              err;
-		CHECK(ReadGameBookPages(Utf8(data), "Starfield.esm", 0x1234, "de", "Kris", pages, err));  // no German file: English
+		// Starfield.esm: the text id comes from the BOOK record (DESC), not from the id the game's memory gave
+		WriteFile(data / "Starfield.esm", Plugin(true, 0,
+			Rec("BOOK", 0x2956C3, Sub("EDID", "Frank") + Sub("FULL", Id4(9)) + Sub("DESC", Id4(0x1234)), true) +
+			Rec("BOOK", 0x77, Sub("DESC", Id4(7)), false)));
+		CHECK(ReadGameBookPages(Utf8(data), "Starfield.esm", 0x002956C3, 0xDEAD, "de", "Kris", pages, err));  // no German file: English
 		CHECK(pages.size() == 2 && pages[0] == "Dear Kris,\nit & works." && pages[1] == "Second page\nline two");
-		CHECK(ReadGameBookPages(Utf8(data), "MyMod.esm", 42, "en", "", pages, err) && pages.size() == 1 && pages[0] == "From the archive.");
-		CHECK(!ReadGameBookPages(Utf8(data), "MyMod.esm", 43, "en", "", pages, err) && err.find("0000002B") != std::string::npos);
-		CHECK(!ReadGameBookPages(Utf8(data), "Nothing.esm", 1, "en", "", pages, err));
+		CHECK(PluginBookDesc(Utf8(data), "Starfield.esm", 0x77, err).textId == 7);
+		CHECK(!PluginBookDesc(Utf8(data), "Starfield.esm", 0x78, err).found);
+		// no plugin file: the id from memory
+		CHECK(ReadGameBookPages(Utf8(data), "MyMod.esm", 0x05000001, 42, "en", "", pages, err) && pages.size() == 1 && pages[0] == "From the archive.");
+		CHECK(!ReadGameBookPages(Utf8(data), "MyMod.esm", 0x05000001, 43, "en", "", pages, err) && err.find("0000002B") != std::string::npos);
+		CHECK(!ReadGameBookPages(Utf8(data), "Nothing.esm", 0x06000001, 1, "en", "", pages, err));
+		// a plugin with one master and no strings files; a light plugin's id at run time (FE xxx yyy)
+		WriteFile(data / "Plain.esp", Plugin(false, 1, Rec("BOOK", 0x01000805, Sub("DESC", std::string("Plain <b>text</b>") + '\0'), false)));
+		CHECK(ReadGameBookPages(Utf8(data), "Plain.esp", 0xFE012805, 0, "en", "", pages, err) && pages.size() == 1 && pages[0] == "Plain text");
 		std::string out;
 		CHECK(!ReadBa2File(Utf8(data / "Strings" / "starfield_en.dlstrings"), "x", out, err));  // not an archive
 	}

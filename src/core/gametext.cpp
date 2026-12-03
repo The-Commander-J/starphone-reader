@@ -5,6 +5,7 @@
 
 #include <zlib.h>
 
+#include <cstdio>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -218,27 +219,192 @@ namespace Reader
 		return out;
 	}
 
-	bool ReadGameBookPages(const std::string& a_dataDir, const std::string& a_plugin, uint32_t a_textId, const std::string& a_lang,
-		const std::string& a_player, std::vector<std::string>& a_pages, std::string& a_error)
+	namespace
 	{
+		struct PluginBooks
+		{
+			bool                                         ok = false;
+			std::string                                  error;
+			uint32_t                                     masters = 0;
+			bool                                         localized = false;
+			std::unordered_map<uint32_t, BookDesc>       byId;  // the record's form id as in the file
+		};
+
+		// subrecords of one record's data -> its DESC
+		bool FindDesc(const std::string& a_data, bool a_localized, BookDesc& a_out)
+		{
+			uint32_t big = 0;  // XXXX: the next subrecord's size
+			for (std::size_t at = 0; at + 6 <= a_data.size();) {
+				const char* type = a_data.data() + at;
+				uint16_t    len16 = 0;
+				std::memcpy(&len16, a_data.data() + at + 4, 2);
+				std::size_t len = big ? big : len16;
+				big = 0;
+				at += 6;
+				if (len > a_data.size() - at) return false;
+				if (std::memcmp(type, "XXXX", 4) == 0 && len == 4) {
+					std::memcpy(&big, a_data.data() + at, 4);
+				} else if (std::memcmp(type, "DESC", 4) == 0) {
+					if (a_localized && len == 4) {
+						std::memcpy(&a_out.textId, a_data.data() + at, 4);
+					} else {
+						a_out.text.assign(a_data.data() + at, len);
+						while (!a_out.text.empty() && a_out.text.back() == '\0') a_out.text.pop_back();
+					}
+					a_out.found = true;
+					return true;
+				}
+				at += len;
+			}
+			return false;
+		}
+
+		void LoadPluginBooks(const std::filesystem::path& a_file, PluginBooks& a_out)
+		{
+			std::error_code ec;
+			const uint64_t  fileSize = std::filesystem::file_size(a_file, ec);
+			std::ifstream   f(a_file, std::ios::binary);
+			if (ec || !f) return void(a_out.error = "cannot open " + Utf8(a_file));
+			char hdr[24];
+			// TES4: the file header (flags 0x80 = localized; MAST = one master each)
+			if (!f.read(hdr, 24) || std::memcmp(hdr, "TES4", 4) != 0) return void(a_out.error = Utf8(a_file) + " is no plugin");
+			uint32_t size = 0, flags = 0;
+			std::memcpy(&size, hdr + 4, 4);
+			std::memcpy(&flags, hdr + 8, 4);
+			if (size > (64u << 20) || size > fileSize) return void(a_out.error = Utf8(a_file) + " is damaged");
+			a_out.localized = (flags & 0x80) != 0;
+			{
+				std::string data(size, '\0');
+				if (!f.read(data.data(), size)) return void(a_out.error = Utf8(a_file) + " is damaged");
+				for (std::size_t at = 0; at + 6 <= data.size();) {
+					uint16_t len = 0;
+					std::memcpy(&len, data.data() + at + 4, 2);
+					if (std::memcmp(data.data() + at, "MAST", 4) == 0) ++a_out.masters;
+					at += 6 + std::size_t(len);
+				}
+			}
+			// the top groups, one per record type: skip to BOOK
+			uint64_t pos = 24 + uint64_t(size);
+			while (pos + 24 <= fileSize) {
+				f.clear();
+				f.seekg(std::streamoff(pos));
+				if (!f.read(hdr, 24) || std::memcmp(hdr, "GRUP", 4) != 0) break;
+				uint32_t gsize = 0;
+				std::memcpy(&gsize, hdr + 4, 4);
+				if (gsize < 24 || gsize > fileSize - pos) break;
+				if (std::memcmp(hdr + 8, "BOOK", 4) != 0) {
+					pos += gsize;
+					continue;
+				}
+				if (gsize > (512u << 20)) return void(a_out.error = "the BOOK group is too large");
+				std::string group(gsize - 24, '\0');
+				if (!f.read(group.data(), std::streamsize(group.size()))) break;
+				for (std::size_t at = 0; at + 24 <= group.size();) {
+					const char* rh = group.data() + at;
+					uint32_t    rsize = 0, rflags = 0, id = 0;
+					std::memcpy(&rsize, rh + 4, 4);
+					std::memcpy(&rflags, rh + 8, 4);
+					std::memcpy(&id, rh + 12, 4);
+					if (std::memcmp(rh, "GRUP", 4) == 0) {  // no sub groups expected; step into one if there is
+						at += 24;
+						continue;
+					}
+					if (rsize > group.size() - at - 24) break;
+					std::string data(rh + 24, rsize);
+					at += 24 + std::size_t(rsize);
+					if (std::memcmp(rh, "BOOK", 4) != 0) continue;
+					if (rflags & 0x00040000) {  // zlib: the unpacked size, then the stream
+						if (data.size() < 4) continue;
+						uint32_t full = 0;
+						std::memcpy(&full, data.data(), 4);
+						if (full > (16u << 20)) continue;
+						std::string out(full, '\0');
+						uLongf      outLen = full;
+						if (uncompress(reinterpret_cast<Bytef*>(out.data()), &outLen, reinterpret_cast<const Bytef*>(data.data() + 4), uLong(data.size() - 4)) !=
+							Z_OK)
+							continue;
+						out.resize(outLen);
+						data = std::move(out);
+					}
+					BookDesc d;
+					if (FindDesc(data, a_out.localized, d)) a_out.byId[id] = std::move(d);
+				}
+				a_out.ok = true;
+				return;
+			}
+			a_out.error = "no books in " + Utf8(a_file);
+		}
+	}
+
+	BookDesc PluginBookDesc(const std::string& a_dataDir, const std::string& a_plugin, uint32_t a_formId, std::string& a_error)
+	{
+		static std::mutex                                           lock;
+		static std::map<std::string, std::shared_ptr<PluginBooks>> cache;
+		const auto                                                  key = a_dataDir + "|" + Lower(a_plugin);
+		std::shared_ptr<PluginBooks>                                books;
+		{
+			std::lock_guard lk(lock);
+			auto&           slot = cache[key];
+			if (!slot) {
+				slot = std::make_shared<PluginBooks>();
+				LoadPluginBooks(PathFromUtf8(a_dataDir) / PathFromUtf8(a_plugin), *slot);
+			}
+			books = slot;
+		}
+		if (!books->ok) {
+			a_error = books->error;
+			return {};
+		}
+		// the form id at run time: load-order byte(s) + the id in the plugin. Own records carry the number of masters.
+		const uint32_t top = a_formId >> 24;
+		const uint32_t mask = top == 0xFE ? 0xFFF : top == 0xFD ? 0xFFFF : 0xFFFFFF;
+		const uint32_t local = a_formId & mask;
+		if (const auto it = books->byId.find((books->masters << 24) | local); it != books->byId.end()) return it->second;
+		for (const auto& [id, d] : books->byId)
+			if ((id & mask) == local) return d;
+		char hex[16];
+		std::snprintf(hex, sizeof(hex), "%08X", a_formId);
+		a_error = std::string("book ") + hex + " is not in " + a_plugin;
+		return {};
+	}
+
+	bool ReadGameBookPages(const std::string& a_dataDir, const std::string& a_plugin, uint32_t a_formId, uint32_t a_textId,
+		const std::string& a_lang, const std::string& a_player, std::vector<std::string>& a_pages, std::string& a_error)
+	{
+		std::string    descErr;
+		const BookDesc desc = PluginBookDesc(a_dataDir, a_plugin, a_formId, descErr);
+		if (desc.found && desc.textId == 0) {  // a plugin that is not localized: the text itself
+			a_pages = CleanBookText(desc.text, a_player);
+			if (a_pages.empty()) a_pages.push_back("-");
+			return true;
+		}
+		std::vector<uint32_t> ids;
+		if (desc.found) ids.push_back(desc.textId);
+		if (a_textId && (ids.empty() || ids[0] != a_textId)) ids.push_back(a_textId);
+		if (ids.empty()) {
+			a_error = descErr.empty() ? std::string("no text id") : descErr;
+			return false;
+		}
 		std::vector<std::string> langs = { a_lang.empty() ? std::string("en") : a_lang };
 		if (langs[0] != "en") langs.push_back("en");
 		std::string err;
 		for (const auto& lang : langs) {
 			const auto table = GameStrings(a_dataDir, a_plugin, lang, err);
-			std::string raw;
 			if (!table) continue;
-			if (!table->Lookup(a_textId, raw)) {
-				char hex[16];
-				std::snprintf(hex, sizeof(hex), "%08X", a_textId);
-				err = std::string("text ") + hex + " is not in the strings of " + a_plugin;
-				continue;
+			for (const auto id : ids) {
+				std::string raw;
+				if (!table->Lookup(id, raw)) {
+					char hex[16];
+					std::snprintf(hex, sizeof(hex), "%08X", id);
+					err = std::string("text ") + hex + " is not in the strings of " + a_plugin + " (" + lang + ")";
+					continue;
+				}
+				a_pages = CleanBookText(raw, a_player);
+				if (a_pages.empty()) a_pages.push_back("-");
+				return true;
 			}
-			a_pages = CleanBookText(raw, a_player);
-			if (a_pages.empty()) a_pages.push_back("-");
-			return true;
 		}
-		a_error = err;
+		a_error = err + (descErr.empty() ? "" : "; " + descErr);
 		return false;
 	}
 }

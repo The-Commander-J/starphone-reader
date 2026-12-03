@@ -2,7 +2,7 @@
 includes("lib/commonlibsf")
 
 set_project("StarPhoneReader")
-set_version("0.2.5")
+set_version("0.2.6")
 set_languages("c++23")
 set_warnings("allextra")
 

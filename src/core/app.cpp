@@ -1047,7 +1047,8 @@ namespace Reader
 			m_host.Post([this, gen, id, name, src, dir, lang, player]() -> std::function<void()> {
 				std::vector<std::string> pages;
 				std::string              err;
-				const bool               ok = ReadGameBookPages(dir, src.plugin, src.textId, lang, player, pages, err);
+				const uint32_t           formId = uint32_t(std::strtoul(id.c_str(), nullptr, 16));
+				const bool               ok = ReadGameBookPages(dir, src.plugin, formId, src.textId, lang, player, pages, err);
 				return [this, gen, id, name, pages, err, ok, src]() {
 					if (gen != m_loadGen || m_view != View::kLoading) return;
 					if (!ok) {
