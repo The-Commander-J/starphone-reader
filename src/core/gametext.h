@@ -1,0 +1,48 @@
+// The text of the game's books: localized strings (.dlstrings) from loose files or the plugins' localization
+// archives (.ba2), and the book markup turned into plain pages.
+//
+// StarPhone Pro Max 1.4.2 tests books against form type 0x17, but TESObjectBOOK is 0x23 (CommonLibSF FormTypes.h
+// lists the values in hex), so the phone neither lists nor reads them. The reader finds books itself and reads
+// their text here.
+#pragma once
+
+#include <cstdint>
+#include <memory>
+#include <string>
+#include <unordered_map>
+#include <vector>
+
+namespace Reader
+{
+	// one file out of a general (GNRL) BA2 archive, version 1..3, stored or zlib-packed (LZ4 is not supported);
+	// a_name compares without case, with '/' or '\'
+	bool ReadBa2File(const std::string& a_archiveUtf8, const std::string& a_name, std::string& a_out, std::string& a_error);
+
+	// a .strings / .dlstrings / .ilstrings file
+	class StringsTable
+	{
+	public:
+		// a_lengthPrefixed: true for .dlstrings / .ilstrings (each string starts with its length), false for .strings
+		bool Load(std::string a_bytes, bool a_lengthPrefixed);
+		bool Lookup(uint32_t a_id, std::string& a_out) const;
+
+	private:
+		std::string                            m_data;
+		std::unordered_map<uint32_t, uint32_t> m_offsets;
+		std::size_t                            m_start = 0;
+		bool                                   m_lengthPrefixed = true;
+	};
+
+	// the strings of a plugin ("Starfield.esm") in a language ("en"): Data\Strings\<plugin>_<lang>.dlstrings, else the
+	// plugin's "<plugin> - Localization.ba2", else "Starfield - Localization.ba2". Cached (thread-safe).
+	std::shared_ptr<const StringsTable> GameStrings(const std::string& a_dataDirUtf8, const std::string& a_plugin, const std::string& a_lang,
+		std::string& a_error);
+
+	// book markup -> pages of plain text: tags dropped (<p> / <br> become line breaks), <Alias=Player> and friends
+	// -> a_player or "…", entities decoded, "[pagebreak]" starts a page
+	std::vector<std::string> CleanBookText(const std::string& a_markup, const std::string& a_player);
+
+	// all of it: the pages of a book's text, trying a_lang first and English second
+	bool ReadGameBookPages(const std::string& a_dataDirUtf8, const std::string& a_plugin, uint32_t a_textId, const std::string& a_lang,
+		const std::string& a_player, std::vector<std::string>& a_pages, std::string& a_error);
+}

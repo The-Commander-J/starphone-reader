@@ -19,7 +19,7 @@
 namespace Reader
 {
 	inline constexpr const char* kAppId = "commanderj.reader";
-	inline constexpr const char* kVersion = "0.2.4";
+	inline constexpr const char* kVersion = "0.2.5";
 
 	// the phone's event numbers (StarPhoneAPI.h)
 	enum EventType { kOpen = 1, kClose = 2, kLink = 3, kKey = 4, kLanguage = 5, kPhone = 6, kText = 7, kDialog = 8, kTimer = 9, kFetch = 10 };
@@ -35,6 +35,13 @@ namespace Reader
 	};
 
 	using Job = std::function<std::function<void()>()>;
+
+	// where a book of the game keeps its text (Host::GameBook)
+	struct GameBookSource
+	{
+		std::string plugin;  // the file holding its description, e.g. "Starfield.esm"
+		uint32_t    textId = 0;
+	};
 
 	class Host
 	{
@@ -53,6 +60,13 @@ namespace Reader
 		virtual int64_t Now() = 0;           // seconds since 1970
 		virtual void    Post(Job a_job) = 0;
 		virtual void    Log(const std::string& a_text) = 0;
+		// books of the game, read by the reader itself (the phone's own reading may not know them):
+		// a_formId ("0002956C") is a book -> where its text is; called on the event thread
+		virtual bool        GameBook(const std::string& /*a_formId*/, GameBookSource& /*a_source*/) { return false; }
+		virtual std::string GameDataDir() { return "Data"; }
+		virtual std::string GameLanguage() { return "en"; }  // strings language: "en", "de", "fr", ...
+		virtual std::string PlayerName() { return {}; }
+
 		// the pixels a canvas page fills (the phone's screen under its status bar); the default is the upright
 		// 756 x 1332 screen
 		virtual void CanvasSize(int& a_w, int& a_h)
@@ -162,6 +176,7 @@ namespace Reader
 		std::string   ChapterTitle(int a_para) const;
 		std::string   Percent(double a_fraction) const;
 		void          Fail(const std::string& a_text);
+		void          InstallGameBook(const std::string& a_id, const std::string& a_name, const std::vector<std::string>& a_pages);
 
 		Host&       m_host;
 		std::string m_booksDir, m_solnetFile;

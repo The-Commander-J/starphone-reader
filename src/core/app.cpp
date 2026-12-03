@@ -1,5 +1,6 @@
 #include "core/app.h"
 
+#include "core/gametext.h"
 #include "core/util.h"
 
 #include <nlohmann/json.hpp>
@@ -862,10 +863,15 @@ namespace Reader
 					if (rows->is_array()) {
 						for (const auto& r : *rows) {
 							if (!r.is_object() || !r.contains("id")) continue;
-							if (all && !(r.contains("type") && r["type"].is_string() && r["type"].get<std::string>() == "BOOK")) continue;
 							const auto id = r["id"].is_string() ? r["id"].get<std::string>() : std::string();
+							if (id.empty()) continue;
+							// a BOOK row, or (the phone's type may be wrong) a form the reader itself finds to be a book
+							GameBookSource src;
+							const bool     typed = r.contains("type") && r["type"].is_string() && r["type"].get<std::string>() == "BOOK";
+							if (all && !typed && !m_host.GameBook(id, src)) continue;
+							if (std::any_of(m_gameBooks.begin(), m_gameBooks.end(), [&](const auto& b) { return b.first == id; })) continue;
 							const auto name = r.contains("name") && r["name"].is_string() ? r["name"].get<std::string>() : id;
-							if (!id.empty()) m_gameBooks.emplace_back(id, name);
+							m_gameBooks.emplace_back(id, name.empty() ? id : name);
 						}
 					}
 				}
@@ -876,6 +882,7 @@ namespace Reader
 				}
 				if (all) {
 					m_host.Log("inventory: " + Num(static_cast<long long>(m_gameBooks.size())) + " books in the whole inventory");
+					std::sort(m_gameBooks.begin(), m_gameBooks.end(), [](const auto& a, const auto& b) { return Lower(a.second) < Lower(b.second); });
 					// what the inventory holds instead: items per type, and every name of the types books could hide in
 					const auto j = nlohmann::json::parse(ev.text, nullptr, false);
 					if (j.is_array()) {
@@ -913,14 +920,7 @@ namespace Reader
 						if (p.is_string()) pages.push_back(p.get<std::string>());
 				std::string name = m_loadingTitle;
 				if (j.is_object() && j.contains("name") && j["name"].is_string() && !j["name"].get<std::string>().empty()) name = j["name"].get<std::string>();
-				m_bookEntryKey.clear();
-				m_readBack = View::kGame;
-				m_tocBack = View::kRead;
-				std::string saved;
-				int         para = 0;
-				if (m_host.StoreGet("p:g" + id, saved)) para = std::atoi(saved.c_str());
-				InstallBook(BookFromPages(name, pages), "g" + id, para);
-				Go(View::kRead, "push");
+				InstallGameBook(id, name, pages);
 			}
 			return 0;
 		case kLink: break;
@@ -1035,10 +1035,42 @@ namespace Reader
 			const auto id = t.substr(3);
 			for (const auto& [bid, name] : m_gameBooks)
 				if (bid == id) m_loadingTitle = name;
-			++m_loadGen;
-			m_host.Fetch("book:" + id, t);
+			const uint32_t gen = ++m_loadGen;
 			Go(View::kLoading, "push");
+			GameBookSource src;
+			if (!m_host.GameBook(id, src)) {
+				m_host.Fetch("book:" + id, t);  // the phone reads it
+				return 0;
+			}
+			// the reader reads the text itself from the game's string files
+			const std::string dir = m_host.GameDataDir(), lang = m_host.GameLanguage(), player = m_host.PlayerName(), name = m_loadingTitle;
+			m_host.Post([this, gen, id, name, src, dir, lang, player]() -> std::function<void()> {
+				std::vector<std::string> pages;
+				std::string              err;
+				const bool               ok = ReadGameBookPages(dir, src.plugin, src.textId, lang, player, pages, err);
+				return [this, gen, id, name, pages, err, ok, src]() {
+					if (gen != m_loadGen || m_view != View::kLoading) return;
+					if (!ok) {
+						m_host.Log("game book " + id + " (" + src.plugin + "): " + err);
+						Fail(T("Dieses Buch kann nicht gelesen werden: ", "This book cannot be read: ") + err);
+						return;
+					}
+					InstallGameBook(id, name, pages);
+				};
+			});
 		}
 		return 0;
+	}
+
+	void App::InstallGameBook(const std::string& a_id, const std::string& a_name, const std::vector<std::string>& a_pages)
+	{
+		m_bookEntryKey.clear();
+		m_readBack = View::kGame;
+		m_tocBack = View::kRead;
+		std::string saved;
+		int         para = 0;
+		if (m_host.StoreGet("p:g" + a_id, saved)) para = std::atoi(saved.c_str());
+		InstallBook(BookFromPages(a_name, a_pages), "g" + a_id, para);
+		Go(View::kRead, "push");
 	}
 }

@@ -5,6 +5,7 @@
 // The samples come from tools/make_samples.py (test/data). Exit code 0 = all passed.
 
 #include "core/app.h"
+#include "core/gametext.h"
 #include "core/markup.h"
 #include "core/util.h"
 #include "core/zip.h"
@@ -19,10 +20,12 @@
 #endif
 
 #include <cstdio>
+#include <cstring>
 #include <deque>
 #include <filesystem>
 #include <map>
 #include <string>
+#include <zlib.h>
 
 using namespace Reader;
 
@@ -106,6 +109,17 @@ namespace
 		void    Post(Job j) override { jobs.push_back(std::move(j)); }
 		void    Log(const std::string& t) override { std::printf("  log: %s\n", t.c_str()); }
 		int     canvasW = 756, canvasH = 1230;
+		std::map<std::string, GameBookSource> books;  // form id -> text (the game's own check, simulated)
+		std::string                           dataDir = "Data";
+		bool        GameBook(const std::string& id, GameBookSource& src) override
+		{
+			const auto it = books.find(id);
+			if (it == books.end()) return false;
+			src = it->second;
+			return true;
+		}
+		std::string GameDataDir() override { return dataDir; }
+		std::string PlayerName() override { return "Kris"; }
 		void    CanvasSize(int& w, int& h) override { w = canvasW, h = canvasH; }
 
 		void Drain()
@@ -143,6 +157,86 @@ namespace
 
 	Event Link(const std::string& to) { return { kLink, to, 0, 0, "" }; }
 	Event Key(int k) { return { kKey, "", k, 0, "" }; }
+
+	// ---- the game's files, built for the tests ----
+
+	void Put32(std::string& o, uint32_t v) { o.append(reinterpret_cast<const char*>(&v), 4); }
+
+	// a .dlstrings file: count, data size, (id, offset) pairs, then length-prefixed strings
+	std::string DlStrings(const std::vector<std::pair<uint32_t, std::string>>& a_strings)
+	{
+		std::string dir, data;
+		for (const auto& [id, text] : a_strings) {
+			Put32(dir, id);
+			Put32(dir, uint32_t(data.size()));
+			Put32(data, uint32_t(text.size() + 1));
+			data += text;
+			data += '\0';
+		}
+		std::string o;
+		Put32(o, uint32_t(a_strings.size()));
+		Put32(o, uint32_t(data.size()));
+		return o + dir + data;
+	}
+
+	// a GNRL BA2 (version 1) with zlib-packed files
+	std::string Ba2(const std::vector<std::pair<std::string, std::string>>& a_files)
+	{
+		std::vector<std::string> packed;
+		for (const auto& [name, bytes] : a_files) {
+			uLongf      n = compressBound(uLong(bytes.size()));
+			std::string z(n, '\0');
+			compress(reinterpret_cast<Bytef*>(z.data()), &n, reinterpret_cast<const Bytef*>(bytes.data()), uLong(bytes.size()));
+			z.resize(n);
+			packed.push_back(z);
+		}
+		const uint64_t headerSize = 24, recordsSize = 36 * a_files.size();
+		uint64_t       at = headerSize + recordsSize;
+		std::string    records, blobs;
+		for (std::size_t i = 0; i < a_files.size(); ++i) {
+			std::string r(36, '\0');
+			std::memcpy(r.data() + 4, "dlst", 4);
+			std::memcpy(r.data() + 16, &at, 8);
+			const uint32_t p = uint32_t(packed[i].size()), u = uint32_t(a_files[i].second.size());
+			std::memcpy(r.data() + 24, &p, 4);
+			std::memcpy(r.data() + 28, &u, 4);
+			records += r;
+			blobs += packed[i];
+			at += p;
+		}
+		std::string names;
+		for (const auto& [name, bytes] : a_files) {
+			const uint16_t len = uint16_t(name.size());
+			names.append(reinterpret_cast<const char*>(&len), 2);
+			names += name;
+		}
+		std::string o = "BTDX";
+		Put32(o, 1);
+		o += "GNRL";
+		Put32(o, uint32_t(a_files.size()));
+		const uint64_t nameOffset = at;
+		o.append(reinterpret_cast<const char*>(&nameOffset), 8);
+		return o + records + blobs + names;
+	}
+
+	void TestGameText()
+	{
+		const auto data = g_scratch / "Data";
+		std::filesystem::create_directories(data / "Strings");
+		WriteFile(data / "Strings" / "starfield_en.dlstrings",
+			DlStrings({ { 0x1234, "<p>Dear <Alias=Player>,</p><p>it &amp; works.</p>[pagebreak]Second page<br>line two" }, { 7, "x" } }));
+		WriteFile(data / "MyMod - Localization.ba2", Ba2({ { "Strings\\mymod_en.dlstrings", DlStrings({ { 42, "From the archive." } }) },
+															  { "strings/other_en.dlstrings", "zz" } }));
+		std::vector<std::string> pages;
+		std::string              err;
+		CHECK(ReadGameBookPages(Utf8(data), "Starfield.esm", 0x1234, "de", "Kris", pages, err));  // no German file: English
+		CHECK(pages.size() == 2 && pages[0] == "Dear Kris,\nit & works." && pages[1] == "Second page\nline two");
+		CHECK(ReadGameBookPages(Utf8(data), "MyMod.esm", 42, "en", "", pages, err) && pages.size() == 1 && pages[0] == "From the archive.");
+		CHECK(!ReadGameBookPages(Utf8(data), "MyMod.esm", 43, "en", "", pages, err) && err.find("0000002B") != std::string::npos);
+		CHECK(!ReadGameBookPages(Utf8(data), "Nothing.esm", 1, "en", "", pages, err));
+		std::string out;
+		CHECK(!ReadBa2File(Utf8(data / "Strings" / "starfield_en.dlstrings"), "x", out, err));  // not an archive
+	}
 
 	// ---- tests ----
 
@@ -448,6 +542,19 @@ namespace
 		CHECK(host2.fetches.back().first == "inventory" && host2.fetches.back().second == "invall");
 		app2.OnEvent({ kFetch, "invall", 0, 1, R"([{"id":"00000ABC","name":"Med Pack","type":"ALCH"},{"id":"0002B2B2","name":"Slate","type":"BOOK"}])" });
 		CHECK(host2.LinkTo("Slate") == "gb:0002B2B2" && host2.LinkTo("Med Pack").empty());
+		// a book the phone calls OTHR: the reader's own check finds it and reads its text from the game's files
+		host2.dataDir = Utf8(g_scratch / "Data");
+		host2.books["0002956C"] = { "Starfield.esm", 0x1234 };
+		app2.OnEvent({ kFetch, "inv", 0, 1, "[]" });
+		app2.OnEvent({ kFetch, "invall", 0, 1,
+			R"([{"id":"0002956C","name":"Frankenstein","type":"OTHR"},{"id":"0002956C","name":"Frankenstein","type":"OTHR"},{"id":"00303C25","name":"Survey Data","type":"OTHR"}])" });
+		CHECK(host2.LinkTo("Frankenstein") == "gb:0002956C" && host2.LinkTo("Survey").empty());
+		const auto fetches = host2.fetches.size();
+		app2.OnEvent(Link("gb:0002956C"));
+		CHECK(host2.fetches.size() == fetches);  // not asked of the phone
+		host2.Drain();
+		CHECK(app2.CurrentView() == App::View::kRead && host2.Has("p", "Dear Kris,") && host2.json["back"] == "game");
+		app2.OnEvent(Link("game"));
 		app2.OnEvent(Link("gamerefresh"));
 		CHECK(host2.fetches.back().first == "inventory:BOOK");
 		app2.OnEvent({ kFetch, "inv", 0, 1, R"([{"id":"0001A2B3","name":"Constellation Handbook","count":1}])" });
@@ -480,6 +587,7 @@ int main(int argc, char** argv)
 	TestEpub2();
 	TestTxt();
 	TestBadFiles();
+	TestGameText();
 	TestApp();
 	std::printf("%d of %d checks failed\n", g_failed, g_checks);
 	return g_failed ? 1 : 0;

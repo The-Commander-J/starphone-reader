@@ -5,12 +5,15 @@
 // (Worker); its results go into the app under g_lock, like the events, so the app sees one thread at a time.
 
 #include "SFSE/SFSE.h"
+#include "RE/T/TESFile.h"
+#include "RE/T/TESForm.h"
 
 #include "StarPhoneAPI.h"
 #include "core/app.h"
 #include "core/util.h"
 
 #include <algorithm>
+#include <cctype>
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
@@ -88,6 +91,73 @@ namespace
 		bool                    m_started = false;
 	};
 
+	std::string Absolute(const char* a_relative);
+
+	// --- books of the game ---------------------------------------------------------------------------------------
+	// StarPhone 1.4.2 looks for books with form type 0x17, but a book (TESObjectBOOK) is 0x23 in Starfield, so the
+	// phone lists them as OTHR and will not read them. We find them ourselves: a BOOK form keeps the string id of
+	// its text at +0x148 (TESDescription at +0x138); the text is in <plugin>_<language>.dlstrings.
+	constexpr std::uint8_t  kFormTypeBook = 0x23;
+	constexpr std::size_t   kFormTypeOffset = 0x2E;
+	constexpr std::size_t   kBookTextIdOffset = 0x148;
+
+	struct RawBook
+	{
+		std::uint8_t  type = 0;
+		std::uint32_t textId = 0;
+		char          owner[260] = {};
+	};
+
+	// no C++ objects here: SEH (__try) and unwinding do not mix
+	bool ReadRawBook(const RE::TESForm* a_form, RawBook* a_out)
+	{
+		__try {
+			const auto form = a_form;
+			if (!form) return false;
+			const auto bytes = reinterpret_cast<const std::uint8_t*>(form);
+			a_out->type = bytes[kFormTypeOffset];
+			if (a_out->type != kFormTypeBook) return true;
+			a_out->textId = *reinterpret_cast<const std::uint32_t*>(bytes + kBookTextIdOffset);
+			__try {
+				if (const auto file = form->GetDescriptionOwnerFile()) {
+					for (std::size_t i = 0; i + 1 < sizeof(a_out->owner) && file->fileName[i]; ++i) a_out->owner[i] = file->fileName[i];
+				}
+			} __except (1) {
+				a_out->owner[0] = 0;
+			}
+			return true;
+		} __except (1) {
+			return false;
+		}
+	}
+
+	bool IsPluginName(const std::string& a_name)
+	{
+		if (a_name.size() < 5) return false;
+		std::string ext = a_name.substr(a_name.size() - 4);
+		for (auto& c : ext) c = char(std::tolower(static_cast<unsigned char>(c)));
+		return ext == ".esm" || ext == ".esp" || ext == ".esl";
+	}
+
+	// sLanguage=de in an ini file, or empty
+	std::string IniLanguage(const std::filesystem::path& a_file)
+	{
+		const auto text = Reader::ReadFile(a_file, 1u << 20);
+		if (!text) return {};
+		for (auto line : Reader::Split(*text, '\n')) {
+			line = Reader::Trim(line);
+			std::string low = line;
+			for (auto& c : low) c = char(std::tolower(static_cast<unsigned char>(c)));
+			if (low.rfind("slanguage", 0) != 0) continue;
+			const auto eq = line.find('=');
+			if (eq == std::string::npos) continue;
+			std::string v = Reader::Trim(line.substr(eq + 1));
+			for (auto& c : v) c = char(std::tolower(static_cast<unsigned char>(c)));
+			if (!v.empty() && v.size() <= 8) return v;
+		}
+		return {};
+	}
+
 	class PhoneHost : public Reader::Host
 	{
 	public:
@@ -160,6 +230,46 @@ namespace
 
 		void Log(const std::string& a_text) override { REX::INFO("{}", a_text); }
 
+		bool GameBook(const std::string& a_formId, Reader::GameBookSource& a_source) override
+		{
+			char*               end = nullptr;
+			const unsigned long id = std::strtoul(a_formId.c_str(), &end, 16);
+			if (a_formId.empty() || !end || *end || id == 0) return false;
+			RawBook raw;
+			if (!ReadRawBook(RE::TESForm::LookupByID(std::uint32_t(id)), &raw) || raw.type != kFormTypeBook || raw.textId == 0) return false;
+			std::string owner = raw.owner;
+			if (!IsPluginName(owner)) owner = (id >> 24) == 0 ? "Starfield.esm" : std::string();
+			if (owner.empty()) {
+				REX::WARN("book {}: no plugin for its text", a_formId);
+				return false;
+			}
+			a_source.plugin = owner;
+			a_source.textId = raw.textId;
+			return true;
+		}
+
+		std::string GameDataDir() override { return Absolute("Data"); }
+
+		std::string GameLanguage() override
+		{
+			if (m_language.empty()) {
+				std::string lang = IniLanguage(std::filesystem::path("Starfield.ini"));
+				if (const char* home = std::getenv("USERPROFILE")) {
+					const auto custom = IniLanguage(std::filesystem::path(home) / "Documents" / "My Games" / "Starfield" / "StarfieldCustom.ini");
+					if (!custom.empty()) lang = custom;
+				}
+				m_language = lang.empty() ? "en" : lang;
+				REX::INFO("game text language: {}", m_language);
+			}
+			return m_language;
+		}
+
+		std::string PlayerName() override
+		{
+			char buf[256] = {};
+			return g_api->Query("name", buf, sizeof(buf)) > 0 ? std::string(buf) : std::string();
+		}
+
 		// The canvas page fills the phone's screen under the status bar. Its size follows PhoneTest.ini the way the
 		// phone works it out (Ui::Render / StatusBar of StarPhone Pro Max): the 756 x 1332 texture, screen_rotate,
 		// screen_aspect (visible height / width) and screen_inset_*. The phone reads the file on every open, so do we.
@@ -198,7 +308,8 @@ namespace
 		}
 
 	private:
-		Worker m_worker;
+		Worker      m_worker;
+		std::string m_language;
 		int    m_loggedW = 0, m_loggedH = 0;
 	};
 
