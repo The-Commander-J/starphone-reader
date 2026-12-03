@@ -35,8 +35,9 @@ namespace Reader
 
 	// the strings of a plugin ("Starfield.esm") in a language ("en"): Data\Strings\<plugin>_<lang>.dlstrings, else the
 	// plugin's "<plugin> - Localization.ba2", else "Starfield - Localization.ba2". Cached (thread-safe).
+	// a_ext: ".dlstrings" (descriptions, book texts), ".ilstrings" (dialogue) or ".strings" (names, short texts)
 	std::shared_ptr<const StringsTable> GameStrings(const std::string& a_dataDirUtf8, const std::string& a_plugin, const std::string& a_lang,
-		std::string& a_error);
+		std::string& a_error, const std::string& a_ext = ".dlstrings");
 
 	// book markup -> pages of plain text: tags dropped (<p> / <br> become line breaks), <Alias=Player> and friends
 	// -> a_player or "…", entities decoded, "[pagebreak]" starts a page
@@ -44,13 +45,37 @@ namespace Reader
 
 	// the DESC of a BOOK record, read from the plugin file itself (Data\<plugin>): the string id in a localized plugin,
 	// else the text. a_formId is the id at run time; its load-order byte is ignored. The BOOK group is cached per plugin.
+	inline constexpr uint32_t kSlateAudio = 3;  // DNAM "data slate type": 0 book, 1 text, 2 image, 3 audio
+
 	struct BookDesc
 	{
 		bool        found = false;
-		uint32_t    textId = 0;  // localized plugin
-		std::string text;        // otherwise
+		uint32_t    textId = 0;  // DESC: the string id in a localized plugin
+		std::string text;        // DESC otherwise
+		uint32_t    slateType = 0;
+		uint32_t    scene = 0;                         // GNAM: the scene an audio log plays (form id in the file)
+		uint32_t    headerLeft = 0, headerRight = 0;  // ENAM / FNAM: the data slate's two header lines (.strings ids)
 	};
 	BookDesc PluginBookDesc(const std::string& a_dataDirUtf8, const std::string& a_plugin, uint32_t a_formId, std::string& a_error);
+
+	// an audio log: a BOOK of data slate type "audio" whose scene (GNAM) speaks it
+	struct AudioLine
+	{
+		std::string text;
+		double      start = 0.0, length = 0.0;  // seconds, estimated from the words (the game does not tell)
+	};
+	struct AudioLog
+	{
+		std::string            headerLeft, headerRight;
+		uint32_t               scene = 0;  // form id at run time (0: unknown)
+		std::vector<AudioLine> lines;      // the scene's dialogue in order; may be empty
+		double                 total = 0.0;
+	};
+	bool IsAudioLog(const std::string& a_dataDirUtf8, const std::string& a_plugin, uint32_t a_formId);
+	// false if it is no audio log; true with an empty transcript if the dialogue could not be found (a_error says why)
+	bool ReadAudioLog(const std::string& a_dataDirUtf8, const std::string& a_plugin, uint32_t a_formId, const std::string& a_lang,
+		const std::string& a_player, AudioLog& a_out, std::string& a_error);
+	double SpeechSeconds(const std::string& a_text);
 
 	// all of it: the pages of a book's text, trying a_lang first and English second. The text id comes from the plugin
 	// file (PluginBookDesc); a_textId (from the game's memory) is the second choice.

@@ -7,19 +7,21 @@
 #pragma once
 
 #include "core/book.h"
+#include "core/gametext.h"
 #include "core/canvas.h"
 #include "core/image.h"
 
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <set>
 #include <string>
 #include <vector>
 
 namespace Reader
 {
 	inline constexpr const char* kAppId = "commanderj.reader";
-	inline constexpr const char* kVersion = "0.2.6";
+	inline constexpr const char* kVersion = "0.3.0";
 
 	// the phone's event numbers (StarPhoneAPI.h)
 	enum EventType { kOpen = 1, kClose = 2, kLink = 3, kKey = 4, kLanguage = 5, kPhone = 6, kText = 7, kDialog = 8, kTimer = 9, kFetch = 10 };
@@ -66,6 +68,13 @@ namespace Reader
 		virtual std::string GameDataDir() { return "Data"; }
 		virtual std::string GameLanguage() { return "en"; }  // strings language: "en", "de", "fr", ...
 		virtual std::string PlayerName() { return {}; }
+		// audio logs: start or stop a scene of the game (form id at run time); false if the game would not
+		virtual bool PlayScene(uint32_t /*a_sceneId*/, bool /*a_start*/) { return false; }
+		// whether the scene plays: 1 yes, 0 no, -1 not known (yet); asks the game again in the background
+		virtual int SceneState(uint32_t /*a_sceneId*/) { return -1; }
+		// kTimer events with target a_tag every a_ms milliseconds; 0 stops them
+		virtual void    SetTimer(const std::string& /*a_tag*/, int /*a_ms*/) {}
+		virtual int64_t NowMs() { return Now() * 1000; }
 
 		// the pixels a canvas page fills (the phone's screen under its status bar); the default is the upright
 		// 756 x 1332 screen
@@ -118,7 +127,7 @@ namespace Reader
 		int OnEvent(const Event& a_event);
 
 		// for tests and the log
-		enum class View { kLibrary, kInfo, kToc, kRead, kMenu, kMarks, kSettings, kGame, kLoading, kMessage };
+		enum class View { kLibrary, kInfo, kToc, kRead, kMenu, kMarks, kSettings, kGame, kLoading, kMessage, kAudio };
 		View                              CurrentView() const { return m_view; }
 		const std::vector<LibraryEntry>&  Library() const { return m_lib; }
 		const std::shared_ptr<Book>&      CurrentBook() const { return m_book; }
@@ -178,6 +187,21 @@ namespace Reader
 		void          Fail(const std::string& a_text);
 		void          InstallGameBook(const std::string& a_id, const std::string& a_name, const std::vector<std::string>& a_pages);
 
+		// audio logs
+		void   InstallAudio(const std::string& a_id, const std::string& a_name, const AudioLog& a_log, const std::string& a_error);
+		void   RedrawAudio();
+		int    AudioKey(int a_key);
+		void   AudioToggle();
+		double AudioTime() const;
+		void   CheckAudioIds();
+
+	public:
+		bool AudioPlaying() const { return m_audioPlaying; }
+		const AudioLog& CurrentAudio() const { return m_audio; }
+		bool IsAudioId(const std::string& a_id) const { return m_audioIds.count(a_id) != 0; }
+
+	private:
+
 		Host&       m_host;
 		std::string m_booksDir, m_solnetFile;
 		Settings    m_settings;
@@ -209,5 +233,11 @@ namespace Reader
 		std::vector<std::pair<std::string, std::string>> m_gameBooks;  // (form id, name)
 		int                                              m_gameState = 0;  // 0 not asked, 1 asking, 2 got, 3 failed
 		std::string                                      m_gameError;
+
+		AudioLog              m_audio;
+		std::string           m_audioId, m_audioTitle, m_audioStatus;
+		bool                  m_audioPlaying = false, m_audioDrawing = false, m_audioDirty = false;
+		int64_t               m_audioStartMs = 0;
+		std::set<std::string> m_audioIds;  // inventory books that are audio logs
 	};
 }

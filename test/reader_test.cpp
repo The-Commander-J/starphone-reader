@@ -121,6 +121,19 @@ namespace
 		std::string GameDataDir() override { return dataDir; }
 		std::string PlayerName() override { return "Kris"; }
 		void    CanvasSize(int& w, int& h) override { w = canvasW, h = canvasH; }
+		std::vector<std::pair<uint32_t, bool>> scenes;  // PlayScene calls
+		bool                                   sceneOk = true;
+		int64_t                                nowMs = 5000;
+		std::map<std::string, int>             timers;
+		bool    PlayScene(uint32_t id, bool start) override
+		{
+			scenes.emplace_back(id, start);
+			return sceneOk;
+		}
+		void    SetTimer(const std::string& tag, int ms) override { timers[tag] = ms; }
+		int     sceneState = -1;
+		int     SceneState(uint32_t) override { return sceneState; }
+		int64_t NowMs() override { return nowMs; }
 
 		void Drain()
 		{
@@ -264,16 +277,46 @@ namespace
 		Put32(o, a_v);
 		return o;
 	}
-	std::string Plugin(bool a_localized, int a_masters, const std::string& a_books)
+	std::string GrupT(uint32_t a_label, int32_t a_type, const std::string& a_body)
+	{
+		std::string o = "GRUP";
+		Put32(o, uint32_t(a_body.size() + 24));
+		Put32(o, a_label);
+		Put32(o, uint32_t(a_type));
+		Put32(o, 0);
+		Put32(o, 0);
+		return o + a_body;
+	}
+	// a .strings file: zero-terminated strings
+	std::string Strings(const std::vector<std::pair<uint32_t, std::string>>& a_strings)
+	{
+		std::string dir, data;
+		for (const auto& [id, text] : a_strings) {
+			Put32(dir, id);
+			Put32(dir, uint32_t(data.size()));
+			data += text + std::string(1, '\0');
+		}
+		std::string o;
+		Put32(o, uint32_t(a_strings.size()));
+		Put32(o, uint32_t(data.size()));
+		return o + dir + data;
+	}
+	std::string Plugin(bool a_localized, int a_masters, const std::string& a_books, const std::string& a_more = "")
 	{
 		std::string tes4 = Sub("HEDR", std::string(12, '\0'));
 		for (int i = 0; i < a_masters; ++i) tes4 += Sub("MAST", "Starfield.esm" + std::string(1, '\0')) + Sub("DATA", std::string(8, '\0'));
 		std::string o = Rec("TES4", 0, tes4, false);
 		o[8] = a_localized ? char(0x81) : char(0x01);
-		return o + Grup("WEAP", Rec("WEAP", 0x10, Sub("EDID", "gun"), false)) + Grup("BOOK", a_books);
+		return o + Grup("WEAP", Rec("WEAP", 0x10, Sub("EDID", "gun"), false)) + Grup("BOOK", a_books) + a_more;
 	}
 
-	void TestGameText()
+	void WritePlain(const std::filesystem::path& data)
+	{
+		WriteFile(data / "Plain.esp", Plugin(false, 1, Rec("BOOK", 0x01000805, Sub("DESC", std::string("Plain <b>text</b>") + '\0'), false)));
+	}
+
+	// the game files of the tests (written again after the app test clears the scratch folder)
+	std::filesystem::path WriteGameFiles()
 	{
 		const auto data = g_scratch / "Data";
 		std::filesystem::create_directories(data / "Strings");
@@ -281,12 +324,54 @@ namespace
 			DlStrings({ { 0x1234, "<p>Dear <Alias=Player>,</p><p>it &amp; works.</p>[pagebreak]Second page<br>line two" }, { 7, "x" } }));
 		WriteFile(data / "MyMod - Localization.ba2", Ba2({ { "Strings\\mymod_en.dlstrings", DlStrings({ { 42, "From the archive." } }) },
 															  { "strings/other_en.dlstrings", "zz" } }));
-		std::vector<std::string> pages;
-		std::string              err;
 		// Starfield.esm: the text id comes from the BOOK record (DESC), not from the id the game's memory gave
+		// an audio log: DNAM slate type 3, GNAM its scene; the scene sits among a quest's children, its two
+		// dialogue actions in reverse phase order; each topic's INFO group holds the spoken lines (NAM1, .ilstrings)
+		std::string dnam(17, '\0');
+		dnam[13] = 3;
+		const std::string audioBook = Rec("BOOK", 0x3A0001, Sub("EDID", "Log") + Sub("DESC", Id4(0)) + Sub("DNAM", dnam) + Sub("ENAM", Id4(0x500)) +
+															  Sub("FNAM", Id4(0x501)) + Sub("GNAM", Id4(0x3A0100)), false);
+		auto action = [](uint16_t type, uint32_t phase, uint32_t topic) {
+			std::string t(2, '\0');
+			std::memcpy(t.data(), &type, 2);
+			return Sub("ANAM", t) + Sub("NAM0", std::string("a") + '\0') + Sub("ALID", Id4(1)) + Sub("INAM", Id4(1)) + Sub("SNAM", Id4(phase)) +
+				   Sub("ENAM", Id4(phase)) + Sub("DATA", Id4(topic)) + Sub("SNAM", Id4(0x40000000)) + Sub("ANAM", "");
+		};
+		const std::string scene = Rec("SCEN", 0x3A0100,
+			Sub("EDID", "LogScene") + Sub("HNAM", "") + Sub("NAM0", std::string("p") + '\0') + Sub("HNAM", "") + action(0, 1, 0x3A0302) +
+				action(3, 0, 0x3A0399) + action(0, 0, 0x3A0301),
+			true);
+		const std::string quest = Grup("QUST", Rec("QUST", 0x3A0200, Sub("EDID", "Q"), false) +
+												  GrupT(0x3A0200, 10,
+													  scene + Rec("DIAL", 0x3A0301, Sub("EDID", "T1"), false) +
+														  GrupT(0x3A0301, 7, Rec("INFO", 0x3A0401, Sub("NAM1", Id4(0x900)) + Sub("NAM1", Id4(0x901)), true)) +
+														  Rec("DIAL", 0x3A0302, Sub("EDID", "T2"), false) +
+														  GrupT(0x3A0302, 7, Rec("INFO", 0x3A0402, Sub("NAM1", Id4(0x902)), false))));
+		WriteFile(data / "Strings" / "starfield_en.ilstrings",
+			DlStrings({ { 0x900, "Day one. <Alias=Player> is listening." }, { 0x901, "The signal is getting stronger every night, and nobody believes me." }, { 0x902, "Final words." } }));
+		WriteFile(data / "Strings" / "starfield_en.strings", Strings({ { 0x500, "Dr. Vale" }, { 0x501, "Day 12" } }));
 		WriteFile(data / "Starfield.esm", Plugin(true, 0,
 			Rec("BOOK", 0x2956C3, Sub("EDID", "Frank") + Sub("FULL", Id4(9)) + Sub("DESC", Id4(0x1234)), true) +
-			Rec("BOOK", 0x77, Sub("DESC", Id4(7)), false)));
+			Rec("BOOK", 0x77, Sub("DESC", Id4(7)), false) + audioBook, quest));
+		WritePlain(data);
+		return data;
+	}
+
+	void TestGameText()
+	{
+		const auto data = WriteGameFiles();
+		std::vector<std::string> pages;
+		std::string              err;
+		CHECK(!IsAudioLog(Utf8(data), "Starfield.esm", 0x2956C3) && IsAudioLog(Utf8(data), "Starfield.esm", 0x3A0001));
+		AudioLog log;
+		CHECK(ReadAudioLog(Utf8(data), "Starfield.esm", 0x3A0001, "de", "Kris", log, err));
+		CHECK(log.scene == 0x3A0100 && log.headerLeft == "Dr. Vale" && log.headerRight == "Day 12");
+		CHECK(log.lines.size() == 3);
+		if (log.lines.size() == 3) {
+			CHECK(log.lines[0].text == "Day one. Kris is listening." && log.lines[2].text == "Final words.");
+			CHECK(log.lines[1].start == log.lines[0].length && log.total > 6.0);
+		}
+		CHECK(!ReadAudioLog(Utf8(data), "Starfield.esm", 0x2956C3, "en", "", log, err));
 		CHECK(ReadGameBookPages(Utf8(data), "Starfield.esm", 0x002956C3, 0xDEAD, "de", "Kris", pages, err));  // no German file: English
 		CHECK(pages.size() == 2 && pages[0] == "Dear Kris,\nit & works." && pages[1] == "Second page\nline two");
 		CHECK(PluginBookDesc(Utf8(data), "Starfield.esm", 0x77, err).textId == 7);
@@ -296,7 +381,6 @@ namespace
 		CHECK(!ReadGameBookPages(Utf8(data), "MyMod.esm", 0x05000001, 43, "en", "", pages, err) && err.find("0000002B") != std::string::npos);
 		CHECK(!ReadGameBookPages(Utf8(data), "Nothing.esm", 0x06000001, 1, "en", "", pages, err));
 		// a plugin with one master and no strings files; a light plugin's id at run time (FE xxx yyy)
-		WriteFile(data / "Plain.esp", Plugin(false, 1, Rec("BOOK", 0x01000805, Sub("DESC", std::string("Plain <b>text</b>") + '\0'), false)));
 		CHECK(ReadGameBookPages(Utf8(data), "Plain.esp", 0xFE012805, 0, "en", "", pages, err) && pages.size() == 1 && pages[0] == "Plain text");
 		std::string out;
 		CHECK(!ReadBa2File(Utf8(data / "Strings" / "starfield_en.dlstrings"), "x", out, err));  // not an archive
@@ -607,7 +691,7 @@ namespace
 		app2.OnEvent({ kFetch, "invall", 0, 1, R"([{"id":"00000ABC","name":"Med Pack","type":"ALCH"},{"id":"0002B2B2","name":"Slate","type":"BOOK"}])" });
 		CHECK(host2.LinkTo("Slate") == "gb:0002B2B2" && host2.LinkTo("Med Pack").empty());
 		// a book the phone calls OTHR: the reader's own check finds it and reads its text from the game's files
-		host2.dataDir = Utf8(g_scratch / "Data");
+		host2.dataDir = Utf8(WriteGameFiles());
 		host2.books["0002956C"] = { "Starfield.esm", 0x1234 };
 		app2.OnEvent({ kFetch, "inv", 0, 1, "[]" });
 		app2.OnEvent({ kFetch, "invall", 0, 1,
@@ -628,6 +712,62 @@ namespace
 		app2.OnEvent({ kFetch, "gb:0001A2B3", 0, 1, R"({"id":"0001A2B3","name":"Constellation Handbook","pages":["First page.\nSecond line.","Page two."]})" });
 		CHECK(app2.CurrentView() == App::View::kRead && host2.Has("p", "Second line.") && host2.json["back"] == "game");
 		app2.OnEvent(Link("game"));
+		CHECK(app2.CurrentView() == App::View::kGame);
+
+		// an audio log: found as one, played through its scene, drawn as a player
+		host2.books["003A0001"] = { "Starfield.esm", 0 };
+		app2.OnEvent({ kFetch, "inv", 0, 1, R"([{"id":"003A0001","name":"Vale's Log","type":"OTHR"},{"id":"0002956C","name":"Frankenstein","type":"OTHR"}])" });
+		host2.Drain();
+		CHECK(app2.IsAudioId("003A0001") && !app2.IsAudioId("0002956C"));
+		CHECK(host2.Has("link", "Vale") && host2.page.find("Audio-Log") != std::string::npos);
+		app2.OnEvent(Link("gb:003A0001"));
+		host2.Drain();
+		CHECK(app2.CurrentView() == App::View::kAudio && host2.Id() == "audio" && host2.images.count("audio"));
+		CHECK(app2.CurrentAudio().lines.size() == 3);
+		for (const auto& [w, h] : std::vector<std::pair<int, int>>{ { 756, 1230 }, { 636, 488 } }) {
+			host2.canvasW = w, host2.canvasH = h;
+			app2.OnEvent(Key(kEnter));  // play
+			CHECK(app2.AudioPlaying() && host2.scenes.back() == std::make_pair(uint32_t(0x3A0100), true) && host2.timers["audio"] == 100);
+			host2.nowMs += 2500;
+			app2.OnEvent({ kTimer, "audio", 0, 0, "" });
+			host2.Drain();
+			CHECK(host2.images["audio"].w == w && host2.images["audio"].h == h);
+			SavePng(host2.images["audio"], w > h ? "audio-wide.png" : "audio.png");
+			app2.OnEvent(Key(kEnter));  // stop
+			CHECK(!app2.AudioPlaying() && host2.scenes.back() == std::make_pair(uint32_t(0x3A0100), false) && host2.timers["audio"] == 0);
+			host2.Drain();
+		}
+		SavePng(host2.images["audio"], "audio-stopped.png");
+		host2.canvasW = 756, host2.canvasH = 1230;
+		// it plays on when the player leaves, and ends by itself after the estimated length
+		app2.OnEvent(Key(kEnter));
+		app2.OnEvent(Key(kBack));
+		CHECK(app2.CurrentView() == App::View::kGame && app2.AudioPlaying() && host2.page.find("läuft") != std::string::npos);
+		app2.OnEvent(Link("gb:003A0001"));
+		host2.Drain();
+		CHECK(app2.CurrentView() == App::View::kAudio && app2.AudioPlaying());
+		host2.nowMs += 60000;
+		app2.OnEvent({ kTimer, "audio", 0, 0, "" });
+		host2.Drain();
+		CHECK(!app2.AudioPlaying());
+		// the game says it has ended (before the estimate): stopped; not in the first two seconds
+		app2.OnEvent(Key(kEnter));
+		host2.sceneState = 0;
+		host2.nowMs += 1000;
+		app2.OnEvent({ kTimer, "audio", 0, 0, "" });
+		CHECK(app2.AudioPlaying());
+		host2.nowMs += 2000;
+		app2.OnEvent({ kTimer, "audio", 0, 0, "" });
+		host2.Drain();
+		CHECK(!app2.AudioPlaying());
+		host2.sceneState = -1;
+		// the game refuses: a message, no playing
+		host2.sceneOk = false;
+		app2.OnEvent(Key(kEnter));
+		host2.Drain();
+		CHECK(!app2.AudioPlaying());
+		SavePng(host2.images["audio"], "audio-refused.png");
+		app2.OnEvent(Key(kBack));
 		CHECK(app2.CurrentView() == App::View::kGame);
 
 		CHECK(!host.badJson && !host2.badJson);

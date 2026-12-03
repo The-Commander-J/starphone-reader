@@ -5,7 +5,12 @@
 // (Worker); its results go into the app under g_lock, like the events, so the app sees one thread at a time.
 
 #include "SFSE/SFSE.h"
+#include "RE/G/GameVM.h"
+#include "RE/I/IObjectHandlePolicy.h"
+#include "RE/I/IStackCallbackSaveInterface.h"
+#include "RE/I/IVirtualMachine.h"
 #include "RE/T/TESFile.h"
+#include "RE/V/Variable.h"
 #include "RE/T/TESForm.h"
 
 #include "StarPhoneAPI.h"
@@ -13,6 +18,7 @@
 #include "core/util.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cctype>
 #include <chrono>
 #include <cmath>
@@ -129,6 +135,80 @@ namespace
 		} __except (1) {
 			return false;
 		}
+	}
+
+	// --- audio logs: the scene of the game, started and stopped through Papyrus (Scene.Start / Stop / IsPlaying) ---
+	constexpr std::uint8_t kFormTypeScene = 0x88;
+
+	std::uint8_t FormTypeOf(const RE::TESForm* a_form)
+	{
+		__try {
+			return a_form ? reinterpret_cast<const std::uint8_t*>(a_form)[kFormTypeOffset] : 0;
+		} __except (1) {
+			return 0;
+		}
+	}
+
+	// the answer of Scene.IsPlaying, kept for the app (the VM answers on its own thread)
+	std::atomic<std::uint32_t> g_askedScene{ 0 };
+	std::atomic<int>           g_sceneState{ -1 };
+	std::atomic<std::int64_t>  g_sceneAskedAt{ 0 };
+
+	class IsPlayingCallback : public RE::BSScript::IStackCallbackFunctor
+	{
+	public:
+		explicit IsPlayingCallback(std::uint32_t a_scene) : m_scene(a_scene) {}
+		void CallQueued() override {}
+		void CallCanceled() override {}
+		void StartMultiDispatch() override {}
+		void EndMultiDispatch() override {}
+		void operator()(RE::BSScript::Variable a_result) override
+		{
+			if (g_askedScene.load() != m_scene) return;
+			g_sceneState.store(a_result.is<bool>() ? (RE::BSScript::get<bool>(a_result) ? 1 : 0) : -1);
+		}
+
+	private:
+		std::uint32_t m_scene;
+	};
+
+	int64_t SteadyMs()
+	{
+		return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+	}
+
+	// Scene.<a_function>() on the scene a_id; false if the game would not take the call
+	bool CallScene(std::uint32_t a_id, const char* a_function, const RE::BSTSmartPointer<RE::BSScript::IStackCallbackFunctor>& a_callback, bool a_log)
+	{
+		const auto form = RE::TESForm::LookupByID(a_id);
+		if (!form) {
+			REX::WARN("scene {:08X}: not in the game", a_id);
+			return false;
+		}
+		const auto type = FormTypeOf(form);
+		if (type != kFormTypeScene) {
+			REX::WARN("scene {:08X}: form type {:02X}, not a scene", a_id, type);
+			return false;
+		}
+		const auto gameVM = RE::GameVM::GetSingleton();
+		const auto vm = gameVM ? gameVM->GetVM() : nullptr;
+		if (!vm) {
+			REX::WARN("scene {:08X}: no Papyrus VM", a_id);
+			return false;
+		}
+		auto&      policy = vm->GetObjectHandlePolicy();
+		const auto handle = policy.GetHandleForObject(type, form);
+		if (handle == policy.EmptyHandle()) {
+			REX::WARN("scene {:08X}: no script handle", a_id);
+			return false;
+		}
+		RE::BSTSmartPointer<RE::BSScript::Object>                        object;
+		const bool                                                       bound = vm->FindBoundObject(handle, "Scene", true, object, false);
+		const RE::BSFixedString                                          className("Scene"), function(a_function);
+		const RE::BSTThreadScrapFunction<bool(RE::BSScrapArray<RE::BSScript::Variable>&)> args = [](RE::BSScrapArray<RE::BSScript::Variable>&) { return true; };
+		const bool ok = bound && object ? vm->DispatchMethodCall(object, function, args, a_callback, 0) : vm->DispatchMethodCall(handle, className, function, args, a_callback, 0);
+		if (a_log || !ok) REX::INFO("scene {:08X}: Scene.{}() {} (script object {})", a_id, a_function, ok ? "sent" : "refused", bound ? "found" : "none");
+		return ok;
 	}
 
 	bool IsPluginName(const std::string& a_name)
@@ -248,6 +328,37 @@ namespace
 			REX::INFO("book {}: text in {} (id in memory {:08X})", a_formId, owner, raw.textId);
 			return true;
 		}
+
+
+		bool PlayScene(uint32_t a_sceneId, bool a_start) override
+		{
+			g_askedScene.store(a_sceneId);
+			g_sceneState.store(a_start ? -1 : 0);
+			return CallScene(a_sceneId, a_start ? "Start" : "Stop", {}, true);
+		}
+
+		int SceneState(uint32_t a_sceneId) override
+		{
+			if (g_askedScene.load() != a_sceneId) {
+				g_askedScene.store(a_sceneId);
+				g_sceneState.store(-1);
+			}
+			// ask again at most twice a second; the answer comes on the VM's thread
+			const auto now = SteadyMs();
+			if (now - g_sceneAskedAt.load() >= 500) {
+				g_sceneAskedAt.store(now);
+				RE::BSTSmartPointer<RE::BSScript::IStackCallbackFunctor> callback(new IsPlayingCallback(a_sceneId));
+				CallScene(a_sceneId, "IsPlaying", callback, false);
+			}
+			return g_sceneState.load();
+		}
+
+		void SetTimer(const std::string& a_tag, int a_ms) override
+		{
+			if (HAS(SetTimer)) g_api->SetTimer(g_app, a_tag.c_str(), uint32_t(std::max(0, a_ms)), 1);
+		}
+
+		int64_t NowMs() override { return SteadyMs(); }
 
 		std::string GameDataDir() override { return Absolute("Data"); }
 

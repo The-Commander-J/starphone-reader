@@ -2,7 +2,7 @@
 includes("lib/commonlibsf")
 
 set_project("StarPhoneReader")
-set_version("0.2.6")
+set_version("0.3.0")
 set_languages("c++23")
 set_warnings("allextra")
 
@@ -14,7 +14,7 @@ add_requires("zlib")           -- EPUB files are ZIP archives
 
 -- the reader core: book loading, pages, the app (no game headers; also used by the test)
 local core_files = { "src/core/util.cpp", "src/core/zip.cpp", "src/core/markup.cpp", "src/core/book.cpp", "src/core/gametext.cpp",
-                     "src/core/image.cpp", "src/core/canvas.cpp", "src/core/app.cpp" }
+                     "src/core/image.cpp", "src/core/canvas.cpp", "src/core/audioview.cpp", "src/core/app.cpp" }
 
 target("StarPhoneReader")
     add_rules("commonlibsf.plugin", {

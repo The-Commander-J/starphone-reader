@@ -49,6 +49,8 @@ Der Fortschritt wird bei jedem Umblättern gespeichert (für alle Charaktere gle
 auf Wunsch auf dem Startbildschirm des Handys („Dune · 42 %“).
 
 **Bücher aus dem Inventar:** liest die Bücher und Notizen, die der Charakter trägt, mit dem Text des Spiels.
+
+**Audio-Logs:** Audio-Logs im Inventar haben ein Lautsprecher-Symbol. Sie öffnen einen Player: Enter startet und stoppt die Aufnahme (das Spiel spielt dafür die Szene des Logs ab), dazu läuft eine Wellenform und der gesprochene Text mit. Die Zeiten sind geschätzt. Zurück verlässt den Player, die Aufnahme läuft weiter.
 Bücher aus Mods ohne `.strings`-Dateien kann das Handy nicht lesen.
 
 **SolNet:** Die App schreibt die Seite *eBook-Bibliothek* (`Data\SFSE\Plugins\PhoneTest\web\ebook_library.json`).

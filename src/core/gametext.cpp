@@ -5,6 +5,7 @@
 
 #include <zlib.h>
 
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
@@ -134,13 +135,13 @@ namespace Reader
 	}
 
 	std::shared_ptr<const StringsTable> GameStrings(const std::string& a_dataDir, const std::string& a_plugin, const std::string& a_lang,
-		std::string& a_error)
+		std::string& a_error, const std::string& a_ext)
 	{
 		static std::mutex                                          lock;
 		static std::map<std::string, std::shared_ptr<StringsTable>> cache;  // by "<data dir>|<file>"
 		const auto        dot = a_plugin.rfind('.');
 		const std::string stem = dot == std::string::npos || dot == 0 ? a_plugin : a_plugin.substr(0, dot);
-		const std::string file = Lower(stem) + "_" + Lower(a_lang) + ".dlstrings";
+		const std::string file = Lower(stem) + "_" + Lower(a_lang) + a_ext;
 		const std::string key = a_dataDir + "|" + file;
 		std::lock_guard   lk(lock);
 		if (const auto it = cache.find(key); it != cache.end()) return it->second;
@@ -166,7 +167,7 @@ namespace Reader
 			}
 		}
 		auto table = std::make_shared<StringsTable>();
-		if (!table->Load(std::move(bytes), true)) {
+		if (!table->Load(std::move(bytes), a_ext != ".strings")) {
 			a_error = file + " is damaged";
 			return nullptr;
 		}
@@ -219,153 +220,437 @@ namespace Reader
 		return out;
 	}
 
+	// ---- plugin files (.esm / .esp) ----
+
 	namespace
 	{
-		struct PluginBooks
-		{
-			bool                                         ok = false;
-			std::string                                  error;
-			uint32_t                                     masters = 0;
-			bool                                         localized = false;
-			std::unordered_map<uint32_t, BookDesc>       byId;  // the record's form id as in the file
-		};
+		constexpr uint32_t    kCompressed = 0x00040000;
+		constexpr std::size_t kMaxRecord = 64u << 20;
 
-		// subrecords of one record's data -> its DESC
-		bool FindDesc(const std::string& a_data, bool a_localized, BookDesc& a_out)
+		uint32_t U32(const char* a_p)
 		{
-			uint32_t big = 0;  // XXXX: the next subrecord's size
+			uint32_t v = 0;
+			std::memcpy(&v, a_p, 4);
+			return v;
+		}
+
+		// the fields of a record: a_fn(type, data, size) until it returns false; XXXX gives the size of the next one
+		template <class F>
+		void ForFields(const std::string& a_data, F&& a_fn)
+		{
+			uint32_t big = 0;
 			for (std::size_t at = 0; at + 6 <= a_data.size();) {
 				const char* type = a_data.data() + at;
 				uint16_t    len16 = 0;
 				std::memcpy(&len16, a_data.data() + at + 4, 2);
-				std::size_t len = big ? big : len16;
+				const std::size_t len = big ? big : len16;
 				big = 0;
 				at += 6;
-				if (len > a_data.size() - at) return false;
+				if (len > a_data.size() - at) return;
 				if (std::memcmp(type, "XXXX", 4) == 0 && len == 4) {
-					std::memcpy(&big, a_data.data() + at, 4);
-				} else if (std::memcmp(type, "DESC", 4) == 0) {
-					if (a_localized && len == 4) {
-						std::memcpy(&a_out.textId, a_data.data() + at, 4);
-					} else {
-						a_out.text.assign(a_data.data() + at, len);
-						while (!a_out.text.empty() && a_out.text.back() == '\0') a_out.text.pop_back();
-					}
-					a_out.found = true;
-					return true;
+					big = U32(a_data.data() + at);
+				} else if (!a_fn(type, a_data.data() + at, len)) {
+					return;
 				}
 				at += len;
+			}
+		}
+
+		bool Is(const char* a_type, const char* a_name) { return std::memcmp(a_type, a_name, 4) == 0; }
+
+		// a plugin file, read in pieces through a 1 MB window (Starfield.esm is far too large to read whole)
+		class PluginFile
+		{
+		public:
+			bool Open(const std::filesystem::path& a_path, std::string& a_error)
+			{
+				std::error_code ec;
+				m_size = std::filesystem::file_size(a_path, ec);
+				m_name = Utf8(a_path.filename());
+				m_f.open(a_path, std::ios::binary);
+				if (ec || !m_f) return a_error = "cannot open " + Utf8(a_path), false;
+				char h[24];
+				if (!Read(0, 24, h) || !Is(h, "TES4")) return a_error = m_name + " is no plugin", false;
+				const uint32_t size = U32(h + 4), flags = U32(h + 8);
+				if (size > kMaxRecord || 24ull + size > m_size) return a_error = m_name + " is damaged", false;
+				localized = (flags & 0x80) != 0;
+				std::string data(size, '\0');
+				if (size && !Read(24, size, data.data())) return a_error = m_name + " is damaged", false;
+				ForFields(data, [&](const char* a_type, const char* a_p, std::size_t a_n) {
+					if (Is(a_type, "MAST")) masters.emplace_back(a_p, strnlen(a_p, a_n));
+					return true;
+				});
+				m_first = 24 + uint64_t(size);
+				return true;
+			}
+
+			uint64_t Size() const { return m_size; }
+			uint64_t First() const { return m_first; }  // the first top group
+
+			bool Read(uint64_t a_at, std::size_t a_n, char* a_out)
+			{
+				if (a_at > m_size || a_n > m_size - a_at) return false;
+				if (a_n > kWindow) {
+					m_f.clear();
+					m_f.seekg(std::streamoff(a_at));
+					return bool(m_f.read(a_out, std::streamsize(a_n)));
+				}
+				if (m_window.empty() || a_at < m_windowAt || a_at + a_n > m_windowAt + m_window.size()) {
+					m_windowAt = a_at;
+					m_window.resize(std::size_t(std::min<uint64_t>(kWindow, m_size - a_at)));
+					m_f.clear();
+					m_f.seekg(std::streamoff(a_at));
+					if (!m_f.read(m_window.data(), std::streamsize(m_window.size()))) {
+						m_window.clear();
+						return false;
+					}
+				}
+				std::memcpy(a_out, m_window.data() + (a_at - m_windowAt), a_n);
+				return true;
+			}
+
+			// a record's fields, unpacked; a_at: its header
+			bool RecordData(uint64_t a_at, std::string& a_out)
+			{
+				char h[24];
+				if (!Read(a_at, 24, h)) return false;
+				const uint32_t size = U32(h + 4), flags = U32(h + 8);
+				if (size > kMaxRecord) return false;
+				std::string raw(size, '\0');
+				if (size && !Read(a_at + 24, size, raw.data())) return false;
+				if (!(flags & kCompressed)) {
+					a_out = std::move(raw);
+					return true;
+				}
+				if (raw.size() < 4) return false;
+				const uint32_t full = U32(raw.data());
+				if (full > kMaxRecord) return false;
+				a_out.assign(full, '\0');
+				uLongf outLen = full;
+				if (uncompress(reinterpret_cast<Bytef*>(a_out.data()), &outLen, reinterpret_cast<const Bytef*>(raw.data() + 4), uLong(raw.size() - 4)) != Z_OK)
+					return false;
+				a_out.resize(outLen);
+				return true;
+			}
+
+			// the records and groups from a_at to a_end: a_onRecord(header, at) for each record, a_onGroup(header, at)
+			// for each group, stepping into it when that returns true
+			template <class R, class G>
+			void Walk(uint64_t a_at, uint64_t a_end, R& a_onRecord, G& a_onGroup, int a_depth = 0)
+			{
+				char h[24];
+				while (a_at + 24 <= a_end && Read(a_at, 24, h)) {
+					const uint64_t size = U32(h + 4);
+					if (Is(h, "GRUP")) {
+						if (size < 24 || size > a_end - a_at) return;
+						if (a_depth < 10 && a_onGroup(h, a_at)) Walk(a_at + 24, a_at + size, a_onRecord, a_onGroup, a_depth + 1);
+						a_at += size;
+					} else {
+						if (size > a_end - a_at - 24) return;
+						a_onRecord(h, a_at);
+						a_at += 24 + size;
+					}
+				}
+			}
+
+			bool                     localized = false;
+			std::vector<std::string> masters;
+
+		private:
+			static constexpr std::size_t kWindow = 1u << 20;
+			std::ifstream                m_f;
+			std::string                  m_name;
+			uint64_t                     m_size = 0, m_first = 0;
+			std::string                  m_window;
+			uint64_t                     m_windowAt = 0;
+		};
+
+		// what the reader needs of one plugin: its books (from the BOOK group, read on first use) and, for audio logs,
+		// where its scenes and the INFO groups of its topics are (read on first use of an audio log)
+		struct PluginInfo
+		{
+			std::mutex                             lock;
+			bool                                   tried = false, ok = false;
+			std::string                            error;
+			std::filesystem::path                  path;
+			bool                                   localized = false;
+			std::vector<std::string>               masters;
+			std::unordered_map<uint32_t, BookDesc> books;  // by the form id in the file
+
+			bool                                                         dialogueTried = false, dialogueOk = false;
+			std::unordered_map<uint32_t, uint64_t>                       scenes;  // SCEN record -> its header
+			std::unordered_map<uint32_t, std::pair<uint64_t, uint64_t>> topics;  // DIAL -> its INFO group (at, size)
+		};
+
+		BookDesc ParseBook(const std::string& a_data, bool a_localized)
+		{
+			BookDesc d;
+			ForFields(a_data, [&](const char* a_type, const char* a_p, std::size_t a_n) {
+				if (Is(a_type, "DESC")) {
+					if (a_localized && a_n == 4) {
+						d.textId = U32(a_p);
+					} else {
+						d.text.assign(a_p, a_n);
+						while (!d.text.empty() && d.text.back() == '\0') d.text.pop_back();
+					}
+					d.found = true;
+				} else if (Is(a_type, "DNAM") && a_n >= 17) {
+					d.slateType = U32(a_p + 13);  // flags (1), teaches (4), text offset x / y (8), data slate type (4)
+				} else if (Is(a_type, "GNAM") && a_n == 4) {
+					d.scene = U32(a_p);
+				} else if (Is(a_type, "ENAM") && a_n == 4 && a_localized) {
+					d.headerLeft = U32(a_p);
+				} else if (Is(a_type, "FNAM") && a_n == 4 && a_localized) {
+					d.headerRight = U32(a_p);
+				}
+				return true;
+			});
+			d.found = true;  // a BOOK without DESC is still a book (an audio log may have none)
+			return d;
+		}
+
+		std::shared_ptr<PluginInfo> Plugin(const std::string& a_dataDir, const std::string& a_plugin)
+		{
+			static std::mutex                                          lock;
+			static std::map<std::string, std::shared_ptr<PluginInfo>> cache;
+			std::shared_ptr<PluginInfo>                                info;
+			{
+				std::lock_guard lk(lock);
+				auto&           slot = cache[a_dataDir + "|" + Lower(a_plugin)];
+				if (!slot) {
+					slot = std::make_shared<PluginInfo>();
+					slot->path = PathFromUtf8(a_dataDir) / PathFromUtf8(a_plugin);
+				}
+				info = slot;
+			}
+			std::lock_guard lk(info->lock);
+			if (info->tried) return info;
+			info->tried = true;
+			PluginFile f;
+			if (!f.Open(info->path, info->error)) return info;
+			info->localized = f.localized;
+			info->masters = f.masters;
+			bool sawBooks = false;
+			auto onGroup = [&](const char* h, uint64_t) {
+				const bool books = U32(h + 12) == 0 && Is(h + 8, "BOOK");
+				sawBooks = sawBooks || books;
+				return books;
+			};
+			std::string data;
+			auto        onRecord = [&](const char* h, uint64_t at) {
+                if (Is(h, "BOOK") && f.RecordData(at, data)) info->books[U32(h + 12)] = ParseBook(data, info->localized);
+			};
+			f.Walk(f.First(), f.Size(), onRecord, onGroup);
+			if (!sawBooks) info->error = "no books in " + a_plugin;
+			info->ok = true;
+			return info;
+		}
+
+		uint32_t LoadMask(uint32_t a_runtimeId)
+		{
+			const uint32_t top = a_runtimeId >> 24;
+			return top == 0xFE ? 0xFFF : top == 0xFD ? 0xFFFF : 0xFFFFFF;
+		}
+
+		const BookDesc* FindBook(const PluginInfo& a_info, uint32_t a_formId)
+		{
+			// the form id at run time: load-order byte(s) + the id in the plugin. Own records carry the number of masters.
+			const uint32_t mask = LoadMask(a_formId), local = a_formId & mask;
+			if (const auto it = a_info.books.find((uint32_t(a_info.masters.size()) << 24) | local); it != a_info.books.end()) return &it->second;
+			for (const auto& [id, d] : a_info.books)
+				if ((id & mask) == local) return &d;
+			return nullptr;
+		}
+
+		// a form id in the file -> at run time, next to a form of the same plugin (a_near); 0 if unknown
+		uint32_t RuntimeId(const PluginInfo& a_info, uint32_t a_fileId, uint32_t a_near)
+		{
+			const uint32_t master = a_fileId >> 24;
+			if (master >= a_info.masters.size()) {
+				const uint32_t mask = LoadMask(a_near);
+				return (a_near & ~mask) | (a_fileId & mask);
+			}
+			return Lower(a_info.masters[master]) == "starfield.esm" ? a_fileId & 0xFFFFFF : 0;
+		}
+
+		bool LoadDialogue(PluginInfo& a_info)
+		{
+			if (a_info.dialogueTried) return a_info.dialogueOk;
+			a_info.dialogueTried = true;
+			PluginFile  f;
+			std::string err;
+			if (!f.Open(a_info.path, err)) return false;
+			// scenes and topics sit in their own top groups or among a quest's children: step into the top groups
+			// SCEN, DIAL and QUST and every group below them, except a topic's INFO group (type 7), which is noted
+			auto onGroup = [&](const char* h, uint64_t at) {
+				const int32_t type = int32_t(U32(h + 12));
+				if (type == 0) return Is(h + 8, "SCEN") || Is(h + 8, "DIAL") || Is(h + 8, "QUST");
+				if (type == 7) {
+					a_info.topics[U32(h + 8)] = { at, U32(h + 4) };
+					return false;
+				}
+				return true;
+			};
+			auto onRecord = [&](const char* h, uint64_t at) {
+				if (Is(h, "SCEN")) a_info.scenes[U32(h + 12)] = at;
+			};
+			f.Walk(f.First(), f.Size(), onRecord, onGroup);
+			a_info.dialogueOk = true;
+			return true;
+		}
+
+		std::string FormHex(uint32_t a_id)
+		{
+			char hex[16];
+			std::snprintf(hex, sizeof(hex), "%08X", a_id);
+			return hex;
+		}
+
+		// a string of the plugin in a_lang, else in English
+		bool LookupString(const std::string& a_dataDir, const std::string& a_plugin, const std::string& a_lang, const std::string& a_ext, uint32_t a_id,
+			std::string& a_out)
+		{
+			std::string err;
+			for (const auto& lang : { a_lang, std::string("en") }) {
+				const auto table = GameStrings(a_dataDir, a_plugin, lang.empty() ? std::string("en") : lang, err, a_ext);
+				if (table && table->Lookup(a_id, a_out)) return true;
 			}
 			return false;
 		}
 
-		void LoadPluginBooks(const std::filesystem::path& a_file, PluginBooks& a_out)
+		std::string OneLine(const std::string& a_markup, const std::string& a_player)
 		{
-			std::error_code ec;
-			const uint64_t  fileSize = std::filesystem::file_size(a_file, ec);
-			std::ifstream   f(a_file, std::ios::binary);
-			if (ec || !f) return void(a_out.error = "cannot open " + Utf8(a_file));
-			char hdr[24];
-			// TES4: the file header (flags 0x80 = localized; MAST = one master each)
-			if (!f.read(hdr, 24) || std::memcmp(hdr, "TES4", 4) != 0) return void(a_out.error = Utf8(a_file) + " is no plugin");
-			uint32_t size = 0, flags = 0;
-			std::memcpy(&size, hdr + 4, 4);
-			std::memcpy(&flags, hdr + 8, 4);
-			if (size > (64u << 20) || size > fileSize) return void(a_out.error = Utf8(a_file) + " is damaged");
-			a_out.localized = (flags & 0x80) != 0;
-			{
-				std::string data(size, '\0');
-				if (!f.read(data.data(), size)) return void(a_out.error = Utf8(a_file) + " is damaged");
-				for (std::size_t at = 0; at + 6 <= data.size();) {
-					uint16_t len = 0;
-					std::memcpy(&len, data.data() + at + 4, 2);
-					if (std::memcmp(data.data() + at, "MAST", 4) == 0) ++a_out.masters;
-					at += 6 + std::size_t(len);
-				}
-			}
-			// the top groups, one per record type: skip to BOOK
-			uint64_t pos = 24 + uint64_t(size);
-			while (pos + 24 <= fileSize) {
-				f.clear();
-				f.seekg(std::streamoff(pos));
-				if (!f.read(hdr, 24) || std::memcmp(hdr, "GRUP", 4) != 0) break;
-				uint32_t gsize = 0;
-				std::memcpy(&gsize, hdr + 4, 4);
-				if (gsize < 24 || gsize > fileSize - pos) break;
-				if (std::memcmp(hdr + 8, "BOOK", 4) != 0) {
-					pos += gsize;
-					continue;
-				}
-				if (gsize > (512u << 20)) return void(a_out.error = "the BOOK group is too large");
-				std::string group(gsize - 24, '\0');
-				if (!f.read(group.data(), std::streamsize(group.size()))) break;
-				for (std::size_t at = 0; at + 24 <= group.size();) {
-					const char* rh = group.data() + at;
-					uint32_t    rsize = 0, rflags = 0, id = 0;
-					std::memcpy(&rsize, rh + 4, 4);
-					std::memcpy(&rflags, rh + 8, 4);
-					std::memcpy(&id, rh + 12, 4);
-					if (std::memcmp(rh, "GRUP", 4) == 0) {  // no sub groups expected; step into one if there is
-						at += 24;
-						continue;
-					}
-					if (rsize > group.size() - at - 24) break;
-					std::string data(rh + 24, rsize);
-					at += 24 + std::size_t(rsize);
-					if (std::memcmp(rh, "BOOK", 4) != 0) continue;
-					if (rflags & 0x00040000) {  // zlib: the unpacked size, then the stream
-						if (data.size() < 4) continue;
-						uint32_t full = 0;
-						std::memcpy(&full, data.data(), 4);
-						if (full > (16u << 20)) continue;
-						std::string out(full, '\0');
-						uLongf      outLen = full;
-						if (uncompress(reinterpret_cast<Bytef*>(out.data()), &outLen, reinterpret_cast<const Bytef*>(data.data() + 4), uLong(data.size() - 4)) !=
-							Z_OK)
-							continue;
-						out.resize(outLen);
-						data = std::move(out);
-					}
-					BookDesc d;
-					if (FindDesc(data, a_out.localized, d)) a_out.byId[id] = std::move(d);
-				}
-				a_out.ok = true;
-				return;
-			}
-			a_out.error = "no books in " + Utf8(a_file);
+			std::string s;
+			for (const auto& p : CleanBookText(a_markup, a_player)) s += (s.empty() ? "" : " ") + p;
+			for (auto& c : s)
+				if (c == '\n') c = ' ';
+			return Trim(s);
 		}
 	}
 
 	BookDesc PluginBookDesc(const std::string& a_dataDir, const std::string& a_plugin, uint32_t a_formId, std::string& a_error)
 	{
-		static std::mutex                                           lock;
-		static std::map<std::string, std::shared_ptr<PluginBooks>> cache;
-		const auto                                                  key = a_dataDir + "|" + Lower(a_plugin);
-		std::shared_ptr<PluginBooks>                                books;
-		{
-			std::lock_guard lk(lock);
-			auto&           slot = cache[key];
-			if (!slot) {
-				slot = std::make_shared<PluginBooks>();
-				LoadPluginBooks(PathFromUtf8(a_dataDir) / PathFromUtf8(a_plugin), *slot);
-			}
-			books = slot;
-		}
-		if (!books->ok) {
-			a_error = books->error;
+		const auto info = Plugin(a_dataDir, a_plugin);
+		std::lock_guard lk(info->lock);
+		if (!info->ok) {
+			a_error = info->error;
 			return {};
 		}
-		// the form id at run time: load-order byte(s) + the id in the plugin. Own records carry the number of masters.
-		const uint32_t top = a_formId >> 24;
-		const uint32_t mask = top == 0xFE ? 0xFFF : top == 0xFD ? 0xFFFF : 0xFFFFFF;
-		const uint32_t local = a_formId & mask;
-		if (const auto it = books->byId.find((books->masters << 24) | local); it != books->byId.end()) return it->second;
-		for (const auto& [id, d] : books->byId)
-			if ((id & mask) == local) return d;
-		char hex[16];
-		std::snprintf(hex, sizeof(hex), "%08X", a_formId);
-		a_error = std::string("book ") + hex + " is not in " + a_plugin;
+		if (const auto d = FindBook(*info, a_formId)) return *d;
+		a_error = info->error.empty() ? "book " + FormHex(a_formId) + " is not in " + a_plugin : info->error;
 		return {};
+	}
+
+	bool IsAudioLog(const std::string& a_dataDir, const std::string& a_plugin, uint32_t a_formId)
+	{
+		std::string err;
+		const auto  d = PluginBookDesc(a_dataDir, a_plugin, a_formId, err);
+		return d.found && d.slateType == kSlateAudio && d.scene != 0;
+	}
+
+	bool ReadAudioLog(const std::string& a_dataDir, const std::string& a_plugin, uint32_t a_formId, const std::string& a_lang,
+		const std::string& a_player, AudioLog& a_out, std::string& a_error)
+	{
+		a_out = {};
+		const auto info = Plugin(a_dataDir, a_plugin);
+		std::lock_guard lk(info->lock);
+		if (!info->ok) return a_error = info->error, false;
+		const BookDesc* book = FindBook(*info, a_formId);
+		if (!book) return a_error = "book " + FormHex(a_formId) + " is not in " + a_plugin, false;
+		if (book->slateType != kSlateAudio || !book->scene) return a_error = "not an audio log", false;
+		a_out.scene = RuntimeId(*info, book->scene, a_formId);
+		std::string s;
+		if (book->headerLeft && LookupString(a_dataDir, a_plugin, a_lang, ".strings", book->headerLeft, s)) a_out.headerLeft = OneLine(s, a_player);
+		if (book->headerRight && LookupString(a_dataDir, a_plugin, a_lang, ".strings", book->headerRight, s)) a_out.headerRight = OneLine(s, a_player);
+
+		// the scene's dialogue actions, in the order of their phases: ANAM (type) ... ANAM (end) each
+		if (!LoadDialogue(*info)) return true;  // no transcript, but it can still play
+		const auto scene = info->scenes.find(book->scene);
+		if (scene == info->scenes.end()) {
+			a_error = "scene " + FormHex(book->scene) + " is not in " + a_plugin;
+			return true;
+		}
+		PluginFile  f;
+		std::string err, data;
+		if (!f.Open(info->path, err) || !f.RecordData(scene->second, data)) return true;
+		struct Action
+		{
+			uint32_t phase = 0, order = 0, topic = 0;
+		};
+		std::vector<Action> actions;
+		bool                inAction = false, phaseSet = false;
+		uint16_t            type = 0;
+		Action              cur;
+		ForFields(data, [&](const char* a_type, const char* a_p, std::size_t a_n) {
+			if (Is(a_type, "ANAM")) {
+				if (!inAction) {
+					inAction = true;
+					phaseSet = false;
+					type = 0;
+					if (a_n >= 2) std::memcpy(&type, a_p, 2);
+					cur = { 0, uint32_t(actions.size()), 0 };
+				} else {
+					inAction = false;
+					if (type == 0 && cur.topic) actions.push_back(cur);
+				}
+			} else if (inAction && Is(a_type, "SNAM") && a_n == 4 && !phaseSet) {
+				cur.phase = U32(a_p);
+				phaseSet = true;
+			} else if (inAction && type == 0 && Is(a_type, "DATA") && a_n == 4 && !cur.topic) {
+				cur.topic = U32(a_p);
+			}
+			return true;
+		});
+		std::stable_sort(actions.begin(), actions.end(), [](const Action& a, const Action& b) { return a.phase < b.phase; });
+
+		// each topic's INFO records: their responses (NAM1, from the .ilstrings), in file order
+		double at = 0.0;
+		for (const auto& a : actions) {
+			const auto g = info->topics.find(a.topic);
+			if (g == info->topics.end()) continue;
+			std::vector<uint64_t> infos;
+			auto                  onGroup = [](const char*, uint64_t) { return false; };
+			auto                  onRecord = [&](const char* h, uint64_t rat) {
+                if (Is(h, "INFO")) infos.push_back(rat);
+			};
+			f.Walk(g->second.first + 24, g->second.first + g->second.second, onRecord, onGroup);
+			for (const auto rat : infos) {
+				if (!f.RecordData(rat, data)) continue;
+				ForFields(data, [&](const char* a_type, const char* a_p, std::size_t a_n) {
+					if (!Is(a_type, "NAM1")) return true;
+					std::string text;
+					if (info->localized && a_n == 4) {
+						if (!LookupString(a_dataDir, a_plugin, a_lang, ".ilstrings", U32(a_p), text)) return true;
+					} else {
+						text.assign(a_p, strnlen(a_p, a_n));
+					}
+					text = OneLine(text, a_player);
+					if (text.empty()) return true;
+					AudioLine line;
+					line.text = text;
+					line.start = at;
+					line.length = SpeechSeconds(text);
+					at += line.length;
+					a_out.lines.push_back(std::move(line));
+					return true;
+				});
+			}
+		}
+		a_out.total = at;
+		return true;
+	}
+
+	double SpeechSeconds(const std::string& a_text)
+	{
+		// about 2.6 words a second, and a short breath between lines
+		int  words = 0;
+		bool in = false;
+		for (const char c : a_text) {
+			const bool space = c == ' ' || c == '\n' || c == '\t';
+			if (!space && !in) ++words;
+			in = !space;
+		}
+		return std::max(1.5, double(words) / 2.6 + 0.6);
 	}
 
 	bool ReadGameBookPages(const std::string& a_dataDir, const std::string& a_plugin, uint32_t a_formId, uint32_t a_textId,
@@ -373,13 +658,13 @@ namespace Reader
 	{
 		std::string    descErr;
 		const BookDesc desc = PluginBookDesc(a_dataDir, a_plugin, a_formId, descErr);
-		if (desc.found && desc.textId == 0) {  // a plugin that is not localized: the text itself
+		if (desc.found && desc.textId == 0 && !desc.text.empty()) {  // a plugin that is not localized: the text itself
 			a_pages = CleanBookText(desc.text, a_player);
 			if (a_pages.empty()) a_pages.push_back("-");
 			return true;
 		}
 		std::vector<uint32_t> ids;
-		if (desc.found) ids.push_back(desc.textId);
+		if (desc.found && desc.textId) ids.push_back(desc.textId);
 		if (a_textId && (ids.empty() || ids[0] != a_textId)) ids.push_back(a_textId);
 		if (ids.empty()) {
 			a_error = descErr.empty() ? std::string("no text id") : descErr;
@@ -394,9 +679,7 @@ namespace Reader
 			for (const auto id : ids) {
 				std::string raw;
 				if (!table->Lookup(id, raw)) {
-					char hex[16];
-					std::snprintf(hex, sizeof(hex), "%08X", id);
-					err = std::string("text ") + hex + " is not in the strings of " + a_plugin + " (" + lang + ")";
+					err = "text " + FormHex(id) + " is not in the strings of " + a_plugin + " (" + lang + ")";
 					continue;
 				}
 				a_pages = CleanBookText(raw, a_player);

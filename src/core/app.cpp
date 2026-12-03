@@ -1,5 +1,6 @@
 #include "core/app.h"
 
+#include "core/audioview.h"
 #include "core/gametext.h"
 #include "core/util.h"
 
@@ -7,6 +8,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <cstdlib>
 #include <filesystem>
 #include <map>
@@ -23,6 +25,13 @@ namespace Reader
 
 		// the special tiles after the books
 		enum Special { kSortTile, kGameTile, kRescanTile, kSettingsTile, kSpecials };
+
+		std::string HexId(uint32_t a_id)
+		{
+			char buf[16];
+			std::snprintf(buf, sizeof(buf), "%08X", a_id);
+			return buf;
+		}
 		constexpr std::size_t kMaxTocLinks = 400;
 
 		std::string Num(long long a_n) { return std::to_string(a_n); }
@@ -494,6 +503,11 @@ namespace Reader
 		case View::kMarks: page = MarksPage(); break;
 		case View::kSettings: page = SettingsPage(); break;
 		case View::kGame: page = GamePage(); break;
+		case View::kAudio:
+			m_host.SetPage(std::string("{ \"id\": \"audio\", \"canvas\": \"mem:audio\", \"blocks\": [] }"));
+			m_host.SetTimer("audio", m_audioPlaying ? 100 : 0);
+			RedrawAudio();
+			return;
 		case View::kLoading: page = LoadingPage(); break;
 		case View::kMessage: page = MessagePage(); break;
 		}
@@ -676,7 +690,13 @@ namespace Reader
 		else if (m_gameState == 3) b.push_back(Block("p", T("Das Inventar konnte nicht gelesen werden: ", "The inventory could not be read: ") + m_gameError));
 		else if (m_gameBooks.empty())
 			b.push_back(Block("p", T("Du trägst gerade keine Bücher oder Notizen bei dir.", "You carry no books or notes right now.")));
-		for (const auto& [id, name] : m_gameBooks) b.push_back(Link(Shorten(name, 60), "gb:" + id, "", ", \"icon\": \"E82D\""));
+		for (const auto& [id, name] : m_gameBooks) {
+			if (IsAudioId(id))
+				b.push_back(Link(Shorten(name, 60), "gb:" + id, m_audioPlaying && id == m_audioId ? T("Audio-Log \xC2\xB7 läuft", "Audio log \xC2\xB7 playing") : T("Audio-Log", "Audio log"),
+					", \"icon\": \"E8D6\""));
+			else
+				b.push_back(Link(Shorten(name, 60), "gb:" + id, "", ", \"icon\": \"E82D\""));
+		}
 		if (m_gameState >= 2) b.push_back(Link(T("Erneut suchen", "Look again"), "gamerefresh", "", ", \"icon\": \"E72C\""));
 		b.push_back(Block("note", T("Bücher aus Mods ohne Textdateien (.strings) kann das Handy nicht lesen.", "Books of mods without string files cannot be read.")));
 		return Page("game", T("Bücher aus dem Inventar", "Books you carry"), "lib", "", b);
@@ -808,8 +828,32 @@ namespace Reader
 		case kLanguage:
 			Show();
 			return 0;
+		case kClose:
+			m_host.SetTimer("audio", 0);
+			return 0;
+		case kTimer:
+			if (t == "audio") {
+				if (m_view != View::kAudio) {
+					m_host.SetTimer("audio", 0);
+				} else if (m_audioPlaying) {
+					// the game's answer wins when there is one (after a moment to start); else the estimate
+					const double t = AudioTime();
+					const int    state = m_host.SceneState(m_audio.scene);
+					const bool   ended = state == 0 ? t > 2.0 : state < 0 && m_audio.total > 0.0 && t > m_audio.total + 1.5;
+					if (ended) {
+						m_audioPlaying = false;
+						m_host.SetTimer("audio", 0);
+						m_host.Log("audio log " + m_audioId + ": ended after " + Num(static_cast<long long>(t)) + " s" + (state == 0 ? " (the game says so)" : ""));
+					}
+					RedrawAudio();
+				} else {
+					RedrawAudio();
+				}
+			}
+			return 0;
 		case kKey:
 			if (m_view == View::kLibrary && Tiles()) return TileKey(ev.key);
+			if (m_view == View::kAudio) return AudioKey(ev.key);
 			if (m_view != View::kRead) return 0;
 			if (ev.key == kRight) TurnPage(1);
 			else if (ev.key == kLeft) TurnPage(-1);
@@ -905,6 +949,7 @@ namespace Reader
 						for (const auto& [type, line] : names) m_host.Log("inventory " + type + ": " + line);
 					}
 				}
+				CheckAudioIds();
 				if (m_view == View::kGame) Show();
 			} else if (StartsWith(t, "gb:")) {
 				const auto id = t.substr(3);
@@ -1048,7 +1093,16 @@ namespace Reader
 				std::vector<std::string> pages;
 				std::string              err;
 				const uint32_t           formId = uint32_t(std::strtoul(id.c_str(), nullptr, 16));
-				const bool               ok = ReadGameBookPages(dir, src.plugin, formId, src.textId, lang, player, pages, err);
+				if (IsAudioLog(dir, src.plugin, formId)) {
+					AudioLog log;
+					if (ReadAudioLog(dir, src.plugin, formId, lang, player, log, err)) {
+						return [this, gen, id, name, log, err]() {
+							if (gen != m_loadGen || m_view != View::kLoading) return;
+							InstallAudio(id, name, log, err);
+						};
+					}
+				}
+				const bool ok = ReadGameBookPages(dir, src.plugin, formId, src.textId, lang, player, pages, err);
 				return [this, gen, id, name, pages, err, ok, src]() {
 					if (gen != m_loadGen || m_view != View::kLoading) return;
 					if (!ok) {
@@ -1073,5 +1127,119 @@ namespace Reader
 		if (m_host.StoreGet("p:g" + a_id, saved)) para = std::atoi(saved.c_str());
 		InstallBook(BookFromPages(a_name, a_pages), "g" + a_id, para);
 		Go(View::kRead, "push");
+	}
+
+	// ---- audio logs ----
+
+	void App::CheckAudioIds()
+	{
+		// which books are audio logs: the plugin files are read on the worker
+		std::vector<std::pair<std::string, GameBookSource>> books;
+		for (const auto& [id, name] : m_gameBooks) {
+			GameBookSource src;
+			if (m_host.GameBook(id, src)) books.emplace_back(id, src);
+		}
+		if (books.empty()) return;
+		const std::string dir = m_host.GameDataDir();
+		m_host.Post([this, books, dir]() -> std::function<void()> {
+			std::set<std::string> audio;
+			for (const auto& [id, src] : books)
+				if (IsAudioLog(dir, src.plugin, uint32_t(std::strtoul(id.c_str(), nullptr, 16)))) audio.insert(id);
+			return [this, audio]() {
+				if (audio == m_audioIds) return;
+				m_audioIds = audio;
+				if (m_view == View::kGame) Show();
+			};
+		});
+	}
+
+	void App::InstallAudio(const std::string& a_id, const std::string& a_name, const AudioLog& a_log, const std::string& a_error)
+	{
+		if (!a_error.empty()) m_host.Log("audio log " + a_id + ": " + a_error);
+		m_host.Log("audio log " + a_id + ": scene " + HexId(a_log.scene) + ", " + Num(static_cast<long long>(a_log.lines.size())) + " lines, about " +
+				   Num(static_cast<long long>(a_log.total)) + " s");
+		if (a_id != m_audioId) {
+			if (m_audioPlaying) m_host.PlayScene(m_audio.scene, false);  // one at a time
+			m_audioPlaying = false;
+			m_audioId = a_id;
+			m_audio = a_log;
+			m_audioTitle = a_name;
+			m_audioStatus.clear();
+		}
+		m_audioIds.insert(a_id);
+		if (!m_audio.scene) m_audioStatus = T("Zu diesem Audio-Log fehlt die Szene im Spiel.", "The game scene of this audio log is unknown.");
+		Go(View::kAudio, "push");
+	}
+
+	double App::AudioTime() const { return m_audioPlaying ? double(m_host.NowMs() - m_audioStartMs) / 1000.0 : 0.0; }
+
+	void App::AudioToggle()
+	{
+		if (m_audioPlaying) {
+			m_host.PlayScene(m_audio.scene, false);
+			m_audioPlaying = false;
+			m_host.SetTimer("audio", 0);
+			m_host.Sound("back");
+		} else if (m_audio.scene) {
+			if (m_host.PlayScene(m_audio.scene, true)) {
+				m_audioPlaying = true;
+				m_audioStartMs = m_host.NowMs();
+				m_audioStatus.clear();
+				m_host.SetTimer("audio", 100);
+			} else {
+				m_audioStatus = T("Das Spiel hat die Aufnahme nicht gestartet. Details stehen in der StarPhoneReader.log.",
+					"The game did not start the recording. See StarPhoneReader.log.");
+			}
+		}
+		RedrawAudio();
+	}
+
+	int App::AudioKey(int a_key)
+	{
+		switch (a_key) {
+		case kEnter: AudioToggle(); return 1;
+		case kBack:
+			m_host.SetTimer("audio", 0);  // it plays on in the game
+			Go(View::kGame, "pop");
+			return 1;
+		default: return 1;
+		}
+	}
+
+	void App::RedrawAudio()
+	{
+		if (m_view != View::kAudio) return;
+		if (m_audioDrawing) {
+			m_audioDirty = true;  // one picture at a time: the newest state goes next
+			return;
+		}
+		AudioView v;
+		v.label = T("AUDIO-LOG", "AUDIO LOG");
+		v.title = m_audioTitle;
+		v.headerLeft = m_audio.headerLeft;
+		v.headerRight = m_audio.headerRight;
+		v.lines = m_audio.lines;
+		v.total = m_audio.total;
+		v.t = AudioTime();
+		v.playing = m_audioPlaying;
+		v.status = m_audioStatus;
+		v.emptyText = T("Für dieses Audio-Log wurde kein Text gefunden. Abspielen geht trotzdem.",
+			"No transcript was found for this audio log. It can still play.");
+		v.approx = T("ca. ", "about ");
+		v.prompts = { { "Enter", m_audioPlaying ? T("Stopp", "Stop") : T("Abspielen", "Play") }, { T("Rücktaste", "Backspace"), T("Zurück", "Back") } };
+		m_host.CanvasSize(m_canvasW, m_canvasH);
+		const int w = std::clamp(m_canvasW, 64, 2048), h = std::clamp(m_canvasH, 64, 2048);
+		m_audioDrawing = true;
+		m_host.Post([this, v = std::move(v), w, h]() -> std::function<void()> {
+			auto img = std::make_shared<Image>(DrawAudio(v, w, h));
+			return [this, img]() {
+				m_audioDrawing = false;
+				if (m_view == View::kAudio) m_host.SetImage("audio", img.get());
+				if (m_audioDirty) {
+					m_audioDirty = false;
+					RedrawAudio();
+				}
+			};
+		});
 	}
 }

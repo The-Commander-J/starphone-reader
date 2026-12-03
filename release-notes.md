@@ -1,3 +1,8 @@
+## Neu in 0.3.0
+
+- **Audio-Logs abspielen (Versuch)**: Audio-Logs im Inventar haben jetzt ein Lautsprecher-Symbol und öffnen einen eigenen Player mit Wellenform in den Constellation-Farben, Fortschritt, Play/Stopp-Taste und mitlaufendem Text. Enter startet und stoppt die Aufnahme. Die Aufnahme läuft weiter, wenn du den Player verlässt.
+- Das Abspielen nutzt die Szene des Spiels. Falls nichts zu hören ist, steht in `StarPhoneReader.log`, was das Spiel geantwortet hat (Zeilen mit „scene“ und „audio log“).
+
 ## Neu in 0.2.6
 
 - **Bücher aus dem Inventar lesen**: Der Reader holt die Textnummer eines Buchs jetzt direkt aus der Spieldatei (z. B. `Starfield.esm`). In 0.2.5 kam die Meldung „not in the strings of Starfield.esm“, weil die Nummer aus dem Speicher des Spiels nicht stimmte.

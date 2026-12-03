@@ -62,6 +62,7 @@ namespace Reader
 		std::vector<std::string> Wrap(const std::string& a_utf8, float a_px, int a_maxW, int a_maxLines) const;
 		// one icon (Segoe Fluent Icons / MDL2 code point) centred at a_cx, a_cy; false if no icon font has it
 		bool Icon(uint32_t a_cp, int a_cx, int a_cy, float a_px, Rgb a_c);
+		void FillCircle(int a_cx, int a_cy, float a_r, Rgb a_c, float a_alpha = 1.0f);
 
 	private:
 		void Blend(int x, int y, Rgb c, float a);
@@ -103,4 +104,7 @@ namespace Reader
 	int ScrollRow(const TileLayout& a_layout, int a_count, int a_sel, int a_top);
 
 	Image DrawTiles(const TileView& a_view, int a_w, int a_h);
+
+	// the key help bar in the phone's style, where the phone draws its own (a_layout.promptTop)
+	void DrawPrompts(Canvas& a_canvas, const std::vector<std::pair<std::string, std::string>>& a_prompts, const TileLayout& a_layout);
 }

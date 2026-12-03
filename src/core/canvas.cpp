@@ -335,6 +335,44 @@ namespace Reader
 		return std::max(0, top);
 	}
 
+	void DrawPrompts(Canvas& c, const std::vector<std::pair<std::string, std::string>>& a_prompts, const TileLayout& L)
+	{
+		const int W = c.W(), H = c.H();
+		// key help in the phone's style: framed key caps and labels, right-aligned, a rule above
+		const float full = float(H) / 0.9235f;
+		float       pf = std::max(12.0f, full * 0.034f);
+		auto        width = [&](float f) {
+            int w = 0;
+            for (const auto& [key, label] : a_prompts)
+                w += c.TextWidth(label, f) + c.TextWidth(key, f * 0.85f) + int(f * 0.8f) + int(f * 0.4f) + int(f * 1.1f);
+            return w;
+		};
+		while (pf > 8.0f && width(pf) > W - 2 * L.pad) pf *= 0.94f;
+		c.Fill(L.pad, L.promptTop, W - 2 * L.pad, 1, kLine);
+		const int boxH = int(pf * 1.45f), by = L.promptTop + (L.promptH - boxH) / 2;
+		int       x = W - L.pad;
+		for (auto it = a_prompts.rbegin(); it != a_prompts.rend(); ++it) {
+			x -= c.TextWidth(it->second, pf);
+			c.Text(x, by + int(pf * 0.2f), it->second, pf, kInk);
+			const int kw = c.TextWidth(it->first, pf * 0.85f) + int(pf * 0.8f);
+			x -= kw + int(pf * 0.4f);
+			c.Frame(x, by, kw, boxH, 2, kInk);
+			c.Text(x + int(pf * 0.4f), by + int(pf * 0.28f), it->first, pf * 0.85f, kInk);
+			x -= int(pf * 1.1f);
+		}
+	}
+
+	void Canvas::FillCircle(int a_cx, int a_cy, float a_r, Rgb a_c, float a_alpha)
+	{
+		const int r = int(a_r) + 2;
+		for (int y = a_cy - r; y <= a_cy + r; ++y)
+			for (int x = a_cx - r; x <= a_cx + r; ++x) {
+				const float d = std::sqrt(float((x - a_cx) * (x - a_cx) + (y - a_cy) * (y - a_cy)));
+				const float cover = std::clamp(a_r - d + 0.5f, 0.0f, 1.0f);
+				if (cover > 0.0f) Blend(x, y, a_c, cover * a_alpha);
+			}
+	}
+
 	Image DrawTiles(const TileView& v, int W, int H)
 	{
 		Canvas           c(W, H);
@@ -416,28 +454,7 @@ namespace Reader
 			if (!t.status.empty()) sub += (sub.empty() ? "" : "  \xC2\xB7  ") + t.status;
 			c.Text(L.pad, y, c.Fit(sub, sf, W - 2 * L.pad), sf, kDim);
 		}
-		// key help in the phone's style: framed key caps and labels, right-aligned, a rule above
-		const float full = float(H) / 0.9235f;
-		float       pf = std::max(12.0f, full * 0.034f);
-		auto        width = [&](float f) {
-            int w = 0;
-            for (const auto& [key, label] : v.prompts)
-                w += c.TextWidth(label, f) + c.TextWidth(key, f * 0.85f) + int(f * 0.8f) + int(f * 0.4f) + int(f * 1.1f);
-            return w;
-		};
-		while (pf > 8.0f && width(pf) > W - 2 * L.pad) pf *= 0.94f;
-		c.Fill(L.pad, L.promptTop, W - 2 * L.pad, 1, kLine);
-		const int boxH = int(pf * 1.45f), by = L.promptTop + (L.promptH - boxH) / 2;
-		int       x = W - L.pad;
-		for (auto it = v.prompts.rbegin(); it != v.prompts.rend(); ++it) {
-			x -= c.TextWidth(it->second, pf);
-			c.Text(x, by + int(pf * 0.2f), it->second, pf, kInk);
-			const int kw = c.TextWidth(it->first, pf * 0.85f) + int(pf * 0.8f);
-			x -= kw + int(pf * 0.4f);
-			c.Frame(x, by, kw, boxH, 2, kInk);
-			c.Text(x + int(pf * 0.4f), by + int(pf * 0.28f), it->first, pf * 0.85f, kInk);
-			x -= int(pf * 1.1f);
-		}
+		DrawPrompts(c, v.prompts, L);
 		return c.Take();
 	}
 }
