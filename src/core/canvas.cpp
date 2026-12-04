@@ -378,6 +378,27 @@ namespace Reader
 		}
 	}
 
+	void Canvas::FillTriangle(float x0, float y0, float x1, float y1, float x2, float y2, Rgb a_c)
+	{
+		// coverage from 4 x 4 samples a pixel: smooth edges
+		auto edge = [](float ax, float ay, float bx, float by, float px, float py) { return (bx - ax) * (py - ay) - (by - ay) * (px - ax); };
+		const float area = edge(x0, y0, x1, y1, x2, y2);
+		if (std::fabs(area) < 0.5f) return;
+		const int left = int(std::floor(std::min({ x0, x1, x2 }))), right = int(std::ceil(std::max({ x0, x1, x2 })));
+		const int top = int(std::floor(std::min({ y0, y1, y2 }))), bottom = int(std::ceil(std::max({ y0, y1, y2 })));
+		for (int y = top; y <= bottom; ++y)
+			for (int x = left; x <= right; ++x) {
+				int in = 0;
+				for (int sy = 0; sy < 4; ++sy)
+					for (int sx = 0; sx < 4; ++sx) {
+						const float px = float(x) + (float(sx) + 0.5f) / 4.0f, py = float(y) + (float(sy) + 0.5f) / 4.0f;
+						const float w0 = edge(x1, y1, x2, y2, px, py), w1 = edge(x2, y2, x0, y0, px, py), w2 = edge(x0, y0, x1, y1, px, py);
+						if (area > 0 ? (w0 >= 0 && w1 >= 0 && w2 >= 0) : (w0 <= 0 && w1 <= 0 && w2 <= 0)) ++in;
+					}
+				if (in) Blend(x, y, a_c, float(in) / 16.0f);
+			}
+	}
+
 	void Canvas::FillCircle(int a_cx, int a_cy, float a_r, Rgb a_c, float a_alpha)
 	{
 		const int r = int(a_r) + 2;

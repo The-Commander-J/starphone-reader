@@ -80,7 +80,7 @@ namespace Reader
 	std::string Settings::Save() const
 	{
 		return "size=" + Num(size) + ";lang=" + Num(language) + ";sort=" + Num(sort) + ";view=" + Num(view) + ";widget=" + (widget ? "1" : "0") +
-		       ";solnet=" + (solnet ? "1" : "0") + ";gsort=" + Num(gameSort);
+		       ";solnet=" + (solnet ? "1" : "0") + ";gsort=" + Num(gameSort) + ";pickup=" + Num(pickup);
 	}
 
 	void Settings::Load(const std::string& a_text)
@@ -97,6 +97,7 @@ namespace Reader
 			else if (k == "widget") widget = v != 0;
 			else if (k == "solnet") solnet = v != 0;
 			else if (k == "gsort") gameSort = std::clamp(v, 0, 1);
+			else if (k == "pickup") pickup = std::clamp(v, 0, 2);
 		}
 	}
 
@@ -569,6 +570,9 @@ namespace Reader
 		}
 		b.push_back("{ \"hr\": true }");
 		b.push_back(Link(T("Bücher aus dem Inventar", "Books you carry"), "game", T("Bücher und Notizen aus dem Spiel", "Books and notes from the game"), ", \"icon\": \"E82D\""));
+		b.push_back("{ \"choice\": [" + Json(T("Nichts", "Nothing")) + ", " + Json(T("Nachricht", "Message")) + ", " + Json(T("Im Reader öffnen", "Open in the reader")) +
+					"], \"to\": \"pickup:{i}\", \"selected\": " + Num(m_settings.pickup) + ", \"label\": " +
+					Json(T("Buch, Notiz oder Audio-Log aufgesammelt", "Book, note or audio log picked up")) + " }");
 		b.push_back(Link(T("Bibliothek neu einlesen", "Read the library again"), "rescan", "", ", \"icon\": \"E72C\""));
 		b.push_back(Link(T("Einstellungen", "Settings"), "settings", "", ", \"icon\": \"E713\""));
 		return Page("lib", "eBooks", "", "", b);
@@ -697,6 +701,9 @@ namespace Reader
 		b.push_back("{ \"toggle\": " + Json(T("SolNet-Seite eBook-Bibliothek", "SolNet site eBook Library")) + ", \"to\": \"solnet:{on}\", \"on\": " +
 					(m_settings.solnet ? "true" : "false") + ", \"sub\": " +
 					Json(T("Listet deine Bücher in SolNet (ab dem nächsten Spielstart)", "Lists your books in SolNet (from the next game start)")) + " }");
+		b.push_back("{ \"choice\": [" + Json(T("Nichts", "Nothing")) + ", " + Json(T("Nachricht", "Message")) + ", " + Json(T("Im Reader öffnen", "Open in the reader")) +
+					"], \"to\": \"pickup:{i}\", \"selected\": " + Num(m_settings.pickup) + ", \"label\": " +
+					Json(T("Buch, Notiz oder Audio-Log aufgesammelt", "Book, note or audio log picked up")) + " }");
 		b.push_back(Link(T("Bibliothek neu einlesen", "Read the library again"), "rescan", m_scanning ? T("läuft …", "running …") : Num(static_cast<long long>(m_lib.size())) + T(" Bücher", " books"),
 			", \"icon\": \"E72C\""));
 		b.push_back(Block("note", T("Bücher-Ordner: ", "Books folder: ") + std::string("Data\\SFSE\\Plugins\\StarPhoneReader\\books")));
@@ -846,6 +853,18 @@ namespace Reader
 			} else if (StartsWith(t, "book/")) {
 				m_settingsFromSystem = false;
 				OpenDeepLink(t.substr(5));
+			} else if (StartsWith(t, "gb/")) {
+				// opened for an item just picked up
+				m_settingsFromSystem = false;
+				const auto id = t.substr(3);
+				OpenGameItem(id, id == m_pickupId ? m_pickupName : std::string());
+				m_pickupId.clear();
+			} else if (!m_pickupId.empty() && m_settings.pickup == 2) {
+				// picked up while the phone was away: shown now, once
+				m_settingsFromSystem = false;
+				const auto id = m_pickupId, name = m_pickupName;
+				m_pickupId.clear();
+				OpenGameItem(id, name);
 			} else {
 				if (m_view == View::kSettings && m_settingsFromSystem) m_view = View::kLibrary;
 				m_settingsFromSystem = false;
@@ -857,6 +876,13 @@ namespace Reader
 			return 0;
 		case kClose:
 			m_host.SetTimer("audio", 0);
+			return 0;
+		case kAction:
+			if (t == "pickup") {
+				// open_app did not work (the phone is away): the item opens when the reader opens next
+				if (!ev.value) m_host.Log("picked up: the reader opens it next time (" + ev.text + ")");
+				else m_pickupId.clear();
+			}
 			return 0;
 		case kTopic:
 			if (t == "item_added") {
@@ -873,6 +899,7 @@ namespace Reader
 						const auto now = Num(static_cast<long long>(m_host.Now()));
 						m_host.StoreSet("i:" + id, &now);
 						any = true;
+						PickedUp(id, r.contains("name") && r["name"].is_string() ? r["name"].get<std::string>() : std::string());
 					}
 				}
 				if (any && m_view == View::kGame) {
@@ -1094,6 +1121,10 @@ namespace Reader
 			Show();
 		} else if (StartsWith(t, "view:")) {
 			m_settings.view = std::clamp(std::atoi(t.c_str() + 5), 0, 1);
+			SaveSettings();
+			Show();
+		} else if (StartsWith(t, "pickup:")) {
+			m_settings.pickup = std::clamp(std::atoi(t.c_str() + 7), 0, 2);
 			SaveSettings();
 			Show();
 		} else if (StartsWith(t, "gsort:")) {
@@ -1349,5 +1380,33 @@ namespace Reader
 			if (ta != tb) return ta > tb;
 			return Lower(a.second) < Lower(b.second);
 		});
+	}
+
+	// ---- items picked up ----
+
+	void App::PickedUp(const std::string& a_id, const std::string& a_name)
+	{
+		const std::string name = a_name.empty() ? T("Neues Fundstück", "New find") : a_name;
+		m_host.Log("picked up " + a_id + " (" + name + ")");
+		if (m_settings.pickup == 1) {
+			m_host.Action("message",
+				"{ \"title\": " + Json(T("Reader", "Reader")) + ", \"text\": " +
+					Json(T("Neu im Inventar: ", "New in your inventory: ") + name + T(". Lies es im Reader unter „Aus dem Inventar“.", ". Read it in the Reader under \u201cBooks you carry\u201d.")) + " }",
+				"msg");
+		} else if (m_settings.pickup == 2) {
+			// open it now if the phone is in hand; else when the reader opens next
+			m_pickupId = a_id;
+			m_pickupName = name;
+			m_host.Action("open_app", "{ \"id\": \"commanderj.reader\", \"path\": " + Json("gb/" + a_id) + " }", "pickup");
+		}
+	}
+
+	void App::OpenGameItem(const std::string& a_id, const std::string& a_name)
+	{
+		if (!std::any_of(m_gameBooks.begin(), m_gameBooks.end(), [&](const auto& b) { return b.first == a_id; }))
+			m_gameBooks.insert(m_gameBooks.begin(), { a_id, a_name.empty() ? a_id : a_name });
+		m_gameState = 0;  // Back shows the list asked anew
+		m_view = View::kGame;
+		OnEvent({ kLink, "gb:" + a_id, 0, 0, "" });
 	}
 }

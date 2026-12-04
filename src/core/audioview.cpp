@@ -158,21 +158,17 @@ namespace Reader
 		// the button
 		const float r = std::min(u * 0.075f, float(room) * 0.11f);
 		const int   by = y + int(sf * 0.5f) + int(r * 0.9f);
+		// drawn shapes, not an icon font: exactly centred whatever font the game has
 		c.FillCircle(W / 2, by, r + std::max(2.0f, u * 0.006f), kLine);
-		c.FillCircle(W / 2, by, r, v.playing ? kInk : kStripe[1]);
-		const uint32_t icon = v.playing ? 0xE71A : 0xE768;  // Stop, Play
-		if (!c.Icon(icon, W / 2 + (v.playing ? 0 : int(r * 0.08f)), by, r * 0.95f, kBgTop)) {
-			// no icon font: a drawn triangle / square
-			if (v.playing) {
-				const int s = int(r * 0.7f);
-				c.Fill(W / 2 - s / 2, by - s / 2, s, s, kBgTop);
-			} else {
-				const int s = int(r * 0.8f);
-				for (int k = 0; k < s; ++k) {
-					const int hh = s - k;
-					c.Fill(W / 2 - s / 3 + k, by - hh / 2, 1, hh, kBgTop);
-				}
-			}
+		c.FillCircle(W / 2, by, r, kInk);
+		const float cx = float(W / 2) + 0.5f, cy = float(by) + 0.5f;
+		if (v.playing) {
+			const int s = int(r * 0.62f) | 1;  // odd: the same number of pixels on each side of the middle one
+			c.Fill(W / 2 - s / 2, by - s / 2, s, s, kBgTop);
+		} else {
+			// a triangle looks centred when its centre of mass sits a little right of the middle
+			const float h = r * 0.9f, w = h * 0.87f, left = cx - w * 0.42f;
+			c.FillTriangle(left, cy - h / 2, left + w, cy, left, cy + h / 2, kBgTop);
 		}
 
 		// the words: the line being spoken, the next one dimmer

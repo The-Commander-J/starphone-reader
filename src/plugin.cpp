@@ -379,6 +379,12 @@ namespace
 
 		int64_t NowMs() override { return SteadyMs(); }
 
+		void Action(const std::string& a_action, const std::string& a_args, const std::string& a_tag) override
+		{
+			if (!HAS(Action)) return;
+			if (const int32_t r = g_api->Action(g_app, a_action.c_str(), a_args.c_str(), a_tag.c_str()); r != 0) REX::WARN("action {}: the phone refused it ({})", a_action, r);
+		}
+
 		void Subscribe(const std::string& a_topic) override
 		{
 			if (!HAS(Subscribe)) return;

@@ -1,3 +1,8 @@
+## Neu in 0.3.4
+
+- **Audio-Player**: Play- und Stopp-Symbol sitzen jetzt genau in der Mitte des Knopfs. Der Knopf ist hell wie die Auswahl des Handys statt orange.
+- **Aufgesammelt**: Neue Einstellung „Buch, Notiz oder Audio-Log aufgesammelt“: *Nichts*, *Nachricht* (Standard: eine Nachricht im Handy) oder *Im Reader öffnen* (öffnet den Fund sofort, wenn das Handy in der Hand ist, sonst beim nächsten Öffnen des Readers).
+
 ## Neu in 0.3.3
 
 - **Bücher aus dem Inventar: Neueste zuerst**: Frisch eingesammelte Bücher, Notizen und Audio-Logs stehen jetzt ganz oben und sind mit „neu“ markiert. Über die Reiter oben lässt sich auf „Name“ umschalten.

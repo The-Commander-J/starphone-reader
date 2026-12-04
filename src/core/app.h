@@ -22,10 +22,10 @@
 namespace Reader
 {
 	inline constexpr const char* kAppId = "commanderj.reader";
-	inline constexpr const char* kVersion = "0.3.3";
+	inline constexpr const char* kVersion = "0.3.4";
 
 	// the phone's event numbers (StarPhoneAPI.h)
-	enum EventType { kOpen = 1, kClose = 2, kLink = 3, kKey = 4, kLanguage = 5, kPhone = 6, kText = 7, kDialog = 8, kTimer = 9, kFetch = 10, kTopic = 12 };
+	enum EventType { kOpen = 1, kClose = 2, kLink = 3, kKey = 4, kLanguage = 5, kPhone = 6, kText = 7, kDialog = 8, kTimer = 9, kFetch = 10, kAction = 11, kTopic = 12 };
 	enum KeyCode { kUp = 1, kDown = 2, kLeft = 3, kRight = 4, kEnter = 5, kBack = 6 };
 
 	struct Event
@@ -78,6 +78,8 @@ namespace Reader
 		virtual int64_t NowMs() { return Now() * 1000; }
 		// kTopic events for a phone topic ("item_added")
 		virtual void Subscribe(const std::string& /*a_topic*/) {}
+		// ask the phone to act ("open_app", "message"); answered by a kAction event with target a_tag
+		virtual void Action(const std::string& /*a_action*/, const std::string& /*a_argsJson*/, const std::string& /*a_tag*/) {}
 
 		// the pixels a canvas page fills (the phone's screen under its status bar); the default is the upright
 		// 756 x 1332 screen
@@ -111,6 +113,7 @@ namespace Reader
 		bool widget = true;
 		bool solnet = true;
 		int  gameSort = 0;  // books you carry: 0 newest first, 1 by name
+		int  pickup = 1;    // a book / note / audio log picked up: 0 nothing, 1 a message, 2 open it in the reader
 
 		std::string Save() const;
 		void        Load(const std::string& a_text);
@@ -202,6 +205,8 @@ namespace Reader
 		void   CheckAudioIds();
 		void   SortGameBooks();
 		void   NoteGameTimes(const std::vector<std::string>& a_inventoryOrder);
+		void   OpenGameItem(const std::string& a_id, const std::string& a_name);
+		void   PickedUp(const std::string& a_id, const std::string& a_name);
 
 	public:
 		bool AudioPlaying() const { return m_audioPlaying; }
@@ -241,6 +246,7 @@ namespace Reader
 		std::vector<std::pair<std::string, std::string>> m_gameBooks;  // (form id, name)
 		std::map<std::string, int64_t>                   m_gameTimes;  // form id -> when it came into the inventory (as far as known)
 		std::set<std::string>                            m_gameNew;    // came in since the list was looked at before
+		std::string                                      m_pickupId, m_pickupName;  // to open when the reader opens next ("open it")
 		int                                              m_gameState = 0;  // 0 not asked, 1 asking, 2 got, 3 failed
 		std::string                                      m_gameError;
 

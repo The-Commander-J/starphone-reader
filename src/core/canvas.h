@@ -65,6 +65,7 @@ namespace Reader
 		bool Icon(uint32_t a_cp, int a_cx, int a_cy, float a_px, Rgb a_c);
 		// make rows a_y0 .. a_y1 fade out (alpha down to 0)
 		void FadeOut(int a_y0, int a_y1);
+		void FillTriangle(float x0, float y0, float x1, float y1, float x2, float y2, Rgb a_c);
 		void FillCircle(int a_cx, int a_cy, float a_r, Rgb a_c, float a_alpha = 1.0f);
 
 	private:

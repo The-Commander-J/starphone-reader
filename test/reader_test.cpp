@@ -133,6 +133,8 @@ namespace
 		void    SetTimer(const std::string& tag, int ms) override { timers[tag] = ms; }
 		std::vector<std::string> topics;
 		void    Subscribe(const std::string& t) override { topics.push_back(t); }
+		std::vector<std::tuple<std::string, std::string, std::string>> actions;
+		void    Action(const std::string& a, const std::string& args, const std::string& tag) override { actions.emplace_back(a, args, tag); }
 		int     sceneState = -1;
 		int     SceneState(uint32_t) override { return sceneState; }
 		int64_t NowMs() override { return nowMs; }
@@ -748,6 +750,25 @@ namespace
 		app2.OnEvent(Link("gsort:1"));
 		CHECK(order() == std::vector<std::string>({ "Alpha", "Beta", "Gamma" }) && app2.CurrentSettings().gameSort == 1);
 		app2.OnEvent(Link("gsort:0"));
+		// picked up: a message by default; "open it": at once (phone in hand) or when the reader opens next
+		CHECK(!host2.actions.empty() && std::get<0>(host2.actions.back()) == "message" && std::get<1>(host2.actions.back()).find("Gamma") != std::string::npos);
+		app2.OnEvent(Link("pickup:2"));
+		CHECK(app2.CurrentSettings().pickup == 2);
+		app2.OnEvent({ kTopic, "item_added", 0, 0, R"([{"id":"0002956C","name":"Frankenstein","type":"OTHR","count":1}])" });
+		CHECK(std::get<0>(host2.actions.back()) == "open_app" && std::get<1>(host2.actions.back()).find("gb/0002956C") != std::string::npos);
+		app2.OnEvent({ kAction, "pickup", 0, 0, "the phone is away" });
+		app2.OnEvent({ kClose, "", 0, 0, "" });
+		app2.OnEvent({ kOpen, "", 0, 0, "" });
+		host2.Drain();
+		CHECK(app2.CurrentView() == App::View::kRead && host2.Has("p", "Dear Kris,"));
+		app2.OnEvent({ kOpen, "", 0, 0, "" });  // only once
+		CHECK(app2.CurrentView() == App::View::kRead);
+		app2.OnEvent({ kOpen, "gb/0002956C", 0, 0, "" });  // the phone opened the reader for it
+		host2.Drain();
+		CHECK(app2.CurrentView() == App::View::kRead);
+		app2.OnEvent(Link("game"));
+		app2.OnEvent(Link("pickup:1"));
+		app2.OnEvent(Link("game"));
 
 		// an audio log: found as one, played through its scene, drawn as a player
 		host2.books["003A0001"] = { "Starfield.esm", 0 };
