@@ -52,6 +52,162 @@ namespace Reader
 			for (const char c : s) h = (h ^ uint8_t(c)) * 16777619u;
 			return h;
 		}
+
+		// ---- a made-up voice: words with syllables, short pauses between words, longer ones after a sentence ----
+
+		struct Word
+		{
+			double   start = 0, speak = 0, end = 0;  // seconds: start, end of the sound, end of the pause after it
+			int      syllables = 1;
+			uint32_t hash = 0;
+		};
+
+		bool IsVowel(unsigned char c)
+		{
+			c = static_cast<unsigned char>(c | 0x20);
+			return c == 'a' || c == 'e' || c == 'i' || c == 'o' || c == 'u' || c == 'y' || c >= 0x80;
+		}
+
+		std::vector<std::string> SplitWords(const std::string& a_text)
+		{
+			std::vector<std::string> out;
+			std::string              cur;
+			for (const char ch : a_text) {
+				if (ch == ' ' || ch == '\n' || ch == '\t') {
+					if (!cur.empty()) out.push_back(std::move(cur));
+					cur.clear();
+				} else {
+					cur += ch;
+				}
+			}
+			if (!cur.empty()) out.push_back(std::move(cur));
+			return out;
+		}
+
+		std::vector<Word> LineWords(const AudioLine& a_line)
+		{
+			std::vector<Word> out;
+			const auto        words = SplitWords(a_line.text);
+			if (words.empty() || a_line.length <= 0.0) return out;
+			std::vector<double> sound, pause;
+			double              sum = 0;
+			for (const auto& w : words) {
+				int letters = 0;
+				for (const char ch : w)
+					if ((static_cast<unsigned char>(ch) & 0xC0) != 0x80) ++letters;  // UTF-8: count characters
+				const char last = w.back();
+				double     rest = 1.0;
+				if (last == '.' || last == '!' || last == '?') rest += 6.0;
+				else if (last == ',' || last == ';' || last == ':' || last == '-') rest += 3.0;
+				sound.push_back(double(letters) + 1.0);
+				pause.push_back(rest);
+				sum += double(letters) + 1.0 + rest;
+			}
+			double t = a_line.start;
+			for (std::size_t i = 0; i < words.size(); ++i) {
+				Word w;
+				w.start = t;
+				w.speak = t + a_line.length * sound[i] / sum;
+				w.end = w.speak + a_line.length * pause[i] / sum;
+				int  groups = 0;
+				bool in = false;
+				for (const char ch : words[i]) {
+					const bool v = IsVowel(static_cast<unsigned char>(ch));
+					if (v && !in) ++groups;
+					in = v;
+				}
+				w.syllables = std::clamp(groups, 1, 6);
+				w.hash = Hash(words[i]) ^ uint32_t(i * 2654435761u);
+				t = w.end;
+				out.push_back(w);
+			}
+			return out;
+		}
+
+		struct Voice
+		{
+			std::vector<std::vector<Word>> lines;
+			const std::vector<AudioLine>*  src = nullptr;
+
+			explicit Voice(const std::vector<AudioLine>& a_lines) : src(&a_lines)
+			{
+				for (const auto& l : a_lines) lines.push_back(LineWords(l));
+			}
+
+			static float Sound(const Word& w, double t)
+			{
+				const double u = (t - w.start) / std::max(0.02, w.speak - w.start);
+				const int    k = std::min(w.syllables - 1, int(u * w.syllables));
+				const float  s = std::fabs(std::sin(kPi * float(w.syllables) * float(u)));
+				const float  stress = 0.7f + 0.3f * float((w.hash >> (k * 3)) & 7u) / 7.0f;
+				return std::pow(s, 0.6f) * stress;
+			}
+
+			// how loud the voice is at a_t, straight from the words (0..1)
+			float Raw(double t) const
+			{
+				if (t < 0) return 0.0f;
+				if (lines.empty() || src->empty()) {
+					// no transcript: made-up words of 1 to 3 syllables
+					const int    k = int(t / 0.42);
+					const uint32_t h = uint32_t(k) * 2654435761u ^ 0x9E3779B9u;
+					Word         w;
+					w.start = k * 0.42;
+					w.speak = w.start + 0.22 + 0.12 * double(h & 255u) / 255.0;
+					w.syllables = 1 + int((h >> 8) % 3u);
+					w.hash = h;
+					return t < w.speak ? Sound(w, t) : 0.03f;
+				}
+				for (std::size_t i = 0; i < lines.size(); ++i) {
+					const auto& l = (*src)[i];
+					if (t < l.start || t >= l.start + l.length) continue;
+					for (const auto& w : lines[i])
+						if (t >= w.start && t < w.end) return t < w.speak ? Sound(w, t) : 0.03f;
+				}
+				return 0.03f;
+			}
+
+			// like a level meter: up at once, down slowly
+			float Level(double t) const
+			{
+				constexpr double dt = 0.03, fall = 0.16;
+				float            best = 0.0f;
+				for (int k = 0; k < 10; ++k) best = std::max(best, Raw(t - k * dt) * float(std::exp(-k * dt / fall)));
+				return best;
+			}
+
+			// the word spoken (or last spoken) at a_t in line a_line: index, -1 before the first; a_sounding: still speaking it
+			int WordAt(int a_line, double t, bool& a_sounding) const
+			{
+				a_sounding = false;
+				if (a_line < 0 || a_line >= int(lines.size())) return -1;
+				int at = -1;
+				for (int i = 0; i < int(lines[std::size_t(a_line)].size()); ++i) {
+					const auto& w = lines[std::size_t(a_line)][std::size_t(i)];
+					if (t >= w.start) {
+						at = i;
+						a_sounding = t < w.speak;
+					}
+				}
+				return at;
+			}
+		};
+
+		// one pixel column of a glowing line from a_ya to a_yb (any order)
+		void GlowColumn(Canvas& c, int x, float a_ya, float a_yb, float a_glow, Rgb a_glowC, Rgb a_core, float a_alpha, float a_coreW)
+		{
+			const float y0 = std::min(a_ya, a_yb), y1 = std::max(a_ya, a_yb);
+			const int   top = int(std::floor(y0 - a_glow)), bot = int(std::ceil(y1 + a_glow));
+			for (int y = top; y <= bot; ++y) {
+				const float py = float(y) + 0.5f;
+				const float d = py < y0 ? y0 - py : py > y1 ? py - y1 : 0.0f;
+				if (a_glow > 0.0f && d < a_glow) {
+					const float g = 1.0f - d / a_glow;
+					c.Fill(x, y, 1, 1, a_glowC, a_alpha * 0.32f * g * g);
+				}
+				if (a_coreW > 0.0f && d < a_coreW) c.Fill(x, y, 1, 1, a_core, a_alpha * std::clamp(a_coreW - d, 0.0f, 1.0f));
+			}
+		}
 	}
 
 	int CurrentLine(const std::vector<AudioLine>& a_lines, double a_t)
@@ -109,42 +265,80 @@ namespace Reader
 		const float fraction = v.total > 0.0 ? float(std::clamp(v.t / v.total, 0.0, 1.0)) : 0.0f;
 		const double shownT = v.total > 0.0 ? std::min(v.t, v.total) : v.t;
 
-		// the waveform: a still picture of the whole log (from its words), the part already spoken in colour, the
-		// bars around the play head moving while it plays
+		// the waveform: a still picture of the whole log (from its words), the part already spoken in colour; while
+		// it plays, the voice moves the bars around the play head (or a glowing line in the scope style)
 		std::string all;
 		for (const auto& l : v.lines) all += l.text + "  ";
 		if (all.empty()) all = v.title + " " + v.headerLeft + " " + v.headerRight;
+		const Voice    voice(v.lines);
 		const int      barW = std::max(3, W / 110), gap = std::max(2, barW * 3 / 4);
 		const int      bars = std::max(8, (W - 2 * pad + gap) / (barW + gap));
 		const int      x0 = (W - (bars * (barW + gap) - gap)) / 2;
+		const int      x1 = W - x0;
 		const uint32_t seed = Hash(all);
 		const int      cur = CurrentLine(v.lines, v.t);
-		for (int i = 0; i < bars; ++i) {
-			const float f = (float(i) + 0.5f) / float(bars);
-			// the still shape: loudness of the words at this place, a little grain, softer at the ends
-			const float grain = 0.75f + 0.25f * float((seed >> (i % 24)) & 1u) * std::fabs(std::sin(float(i) * 1.7f + float(seed % 97)));
-			const float ends = 0.35f + 0.65f * std::sin(kPi * std::clamp(f * 1.08f - 0.04f, 0.0f, 1.0f));
-			float       amp = Loudness(all, f) * grain * ends;
-			const bool  spoken = v.total > 0.0 ? f <= fraction : v.playing;
-			if (v.playing) {
-				// near the play head (or everywhere when the length is unknown) the bars move with the speech
-				const float near = v.total > 0.0 ? std::max(0.0f, 1.0f - std::fabs(f - fraction) * 9.0f) : 1.0f;
-				float       now = 0.35f;
-				if (cur >= 0) {
-					const auto& l = v.lines[std::size_t(cur)];
-					now = Loudness(l.text, (v.t - l.start) / std::max(0.1, l.length));
+		const float    tt = float(v.t);
+		if (v.style == 1) {
+			// scope: a thin progress line under a glowing trace; the trace leaves a short afterglow
+			const int py = waveTop + waveH - std::max(2, H / 300);
+			const int pw = x1 - x0;
+			c.Fill(x0, py, pw, std::max(2, H / 300), kLine);
+			const int done = v.total > 0.0 ? int(fraction * float(pw)) : 0;
+			for (int x = 0; x < done; ++x) c.Fill(x0 + x, py, 1, std::max(2, H / 300), StripeAt(float(x) / float(std::max(1, pw))));
+			const float amp = float(waveH) * 0.42f;
+			const int   sMid = waveTop + (waveH - std::max(2, H / 300) * 3) / 2;
+			auto        trace = [&](double t, float a_alpha, bool a_core) {
+				const float lvl = v.playing ? std::max(0.025f, voice.Level(t)) : 0.025f;
+				const float ph = float(t);
+				float       prev = 0.0f;
+				for (int x = x0; x < x1; ++x) {
+					const float f = float(x - x0) / float(std::max(1, pw));
+					const float hann = std::sin(kPi * f) * std::sin(kPi * f);
+					const float wave = 0.55f * std::sin(2.0f * kPi * f * 3.1f - ph * 7.0f) + 0.3f * std::sin(2.0f * kPi * f * 7.3f + ph * 11.0f + 1.3f) +
+					                   0.15f * std::sin(2.0f * kPi * f * 13.7f - ph * 17.0f + 0.4f);
+					const float yv = float(sMid) - amp * lvl * hann * wave;
+					GlowColumn(c, x, x == x0 ? yv : prev, yv, a_core ? float(waveH) * 0.10f : 0.0f, kStripe[3], a_core ? kInk : kStripe[3], a_alpha,
+						a_core ? std::max(1.2f, u * 0.0035f) : std::max(1.0f, u * 0.0025f));
+					prev = yv;
 				}
-				const float wobble = 0.5f + 0.5f * std::sin(float(i) * 0.9f + float(v.t) * 11.0f) * std::sin(float(i) * 0.37f - float(v.t) * 7.3f + 1.7f);
-				amp = amp * (1.0f - near) + near * now * (0.35f + 0.65f * wobble);
+			};
+			if (v.playing) {
+				trace(v.t - 0.10, 0.18f, false);
+				trace(v.t - 0.05, 0.35f, false);
 			}
-			const int h = std::max(barW, int(float(waveH) * std::clamp(amp, 0.04f, 1.0f)));
-			const int x = x0 + i * (barW + gap);
-			if (spoken) c.Fill(x, mid - h / 2, barW, h, StripeAt(f));
-			else c.Fill(x, mid - h / 2, barW, h, kLine);
-		}
-		if (v.total > 0.0 && (v.playing || v.t > 0.0)) {
-			const int px = x0 + int(fraction * float(bars * (barW + gap) - gap));
-			c.Fill(px - 1, waveTop - int(u * 0.01f), 2, waveH + int(u * 0.02f), kInk);
+			trace(v.t, 1.0f, true);
+		} else {
+			const float center = v.total > 0.0 ? fraction * float(bars) : float(bars) / 2.0f;
+			const float reach = v.total > 0.0 ? std::max(6.0f, float(bars) * 0.14f) : float(bars) * 0.55f;
+			for (int i = 0; i < bars; ++i) {
+				const float f = (float(i) + 0.5f) / float(bars);
+				// the still shape: loudness of the words at this place, a little grain, softer at the ends
+				const float grain = 0.75f + 0.25f * float((seed >> (i % 24)) & 1u) * std::fabs(std::sin(float(i) * 1.7f + float(seed % 97)));
+				const float ends = 0.35f + 0.65f * std::sin(kPi * std::clamp(f * 1.08f - 0.04f, 0.0f, 1.0f));
+				float       amp = Loudness(all, f) * grain * ends;
+				const bool  spoken = v.total > 0.0 ? f <= fraction : v.playing;
+				if (v.playing) {
+					// near the play head the bars follow the voice; the farther away, the later (a ripple outwards)
+					const float d = std::fabs(float(i) + 0.5f - center);
+					const float near = std::max(0.0f, 1.0f - d / reach);
+					if (near > 0.0f) {
+						const float lvl = voice.Level(v.t - double(d) * 0.012);
+						// every bar its own slowly changing share of the voice, like the bands of an equalizer
+						const float band = 0.6f + 0.4f * std::sin(float(i) * 1.31f + float(seed % 13) + tt * 0.9f) * std::sin(float(i) * 0.47f - tt * 0.55f + 2.1f);
+						const float live = std::clamp(lvl * band * 1.3f, 0.0f, 1.0f);
+						const float w = std::sqrt(near);
+						amp = amp * (1.0f - w) + w * live;
+					}
+				}
+				const int h = std::max(barW, int(float(waveH) * std::clamp(amp, 0.04f, 1.0f)));
+				const int x = x0 + i * (barW + gap);
+				if (spoken) c.Fill(x, mid - h / 2, barW, h, StripeAt(f));
+				else c.Fill(x, mid - h / 2, barW, h, kLine);
+			}
+			if (v.total > 0.0 && (v.playing || v.t > 0.0)) {
+				const int px = x0 + int(fraction * float(bars * (barW + gap) - gap));
+				c.Fill(px - 1, waveTop - int(u * 0.01f), 2, waveH + int(u * 0.02f), kInk);
+			}
 		}
 
 		// time: spoken / all (estimated)
@@ -204,11 +398,18 @@ namespace Reader
 				int         line;
 			};
 			std::vector<Row> rows;
-			std::vector<int> firstRow;
+			std::vector<int> firstRow, wordIndex;  // wordIndex: the line's word each row starts with
 			for (int i = 0; i < int(v.lines.size()); ++i) {
 				firstRow.push_back(int(rows.size()));
-				for (auto& w : c.Wrap(v.lines[std::size_t(i)].text, lf2, maxW, 6)) rows.push_back({ std::move(w), i });
+				int count = 0;
+				for (auto& w : c.Wrap(v.lines[std::size_t(i)].text, lf2, maxW, 6)) {
+					wordIndex.push_back(count);
+					count += int(SplitWords(w).size());
+					rows.push_back({ std::move(w), i });
+				}
 			}
+			bool      sounding = false;
+			const int spokenWord = voice.WordAt(cur, v.t, sounding);
 			// pixel top of each row
 			std::vector<int> top(rows.size());
 			int              yy = 0;
@@ -229,7 +430,22 @@ namespace Reader
 				if (ry + rowH < area0 || ry > area1) continue;
 				const int  li = rows[k].line;
 				const bool now = li == show;
-				const Rgb  col = now ? kInk : li < show ? kLine : kDim;
+				if (now && li == cur && v.playing) {
+					// karaoke: the words already said bright, the coming ones dim, the one being said underlined
+					const auto        words = SplitWords(rows[k].text);
+					int               x = W / 2 - c.TextWidth(rows[k].text, lf2) / 2;
+					const int         spaceW = c.TextWidth("a a", lf2) - c.TextWidth("aa", lf2);
+					for (std::size_t n = 0; n < words.size(); ++n) {
+						const int  idx = wordIndex[k] + int(n);
+						const bool said = idx <= spokenWord;
+						const int  ww = c.TextWidth(words[n], lf2);
+						c.Text(x, ry, words[n], lf2, said ? kInk : kDim);
+						if (idx == spokenWord && sounding) c.Fill(x, ry + int(lf2 * 1.12f), ww, std::max(2, int(lf2 * 0.08f)), StripeAt(fraction));
+						x += ww + spaceW;
+					}
+					continue;
+				}
+				const Rgb col = now ? kInk : li < show ? kLine : kDim;
 				c.TextCentered(W / 2, ry, rows[k].text, lf2, col);
 			}
 			c.NoClip();

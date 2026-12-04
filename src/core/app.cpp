@@ -80,7 +80,7 @@ namespace Reader
 	std::string Settings::Save() const
 	{
 		return "size=" + Num(size) + ";lang=" + Num(language) + ";sort=" + Num(sort) + ";view=" + Num(view) + ";widget=" + (widget ? "1" : "0") +
-		       ";solnet=" + (solnet ? "1" : "0") + ";gsort=" + Num(gameSort) + ";pickup=" + Num(pickup);
+		       ";solnet=" + (solnet ? "1" : "0") + ";gsort=" + Num(gameSort) + ";pickup=" + Num(pickup) + ";astyle=" + Num(audioStyle);
 	}
 
 	void Settings::Load(const std::string& a_text)
@@ -98,6 +98,7 @@ namespace Reader
 			else if (k == "solnet") solnet = v != 0;
 			else if (k == "gsort") gameSort = std::clamp(v, 0, 1);
 			else if (k == "pickup") pickup = std::clamp(v, 0, 2);
+			else if (k == "astyle") audioStyle = std::clamp(v, 0, 1);
 		}
 	}
 
@@ -704,6 +705,8 @@ namespace Reader
 		b.push_back("{ \"choice\": [" + Json(T("Nichts", "Nothing")) + ", " + Json(T("Nachricht", "Message")) + ", " + Json(T("Im Reader öffnen", "Open in the reader")) +
 					"], \"to\": \"pickup:{i}\", \"selected\": " + Num(m_settings.pickup) + ", \"label\": " +
 					Json(T("Buch, Notiz oder Audio-Log aufgesammelt", "Book, note or audio log picked up")) + " }");
+		b.push_back("{ \"choice\": [" + Json(T("Balken", "Bars")) + ", " + Json(T("Oszilloskop", "Oscilloscope")) + "], \"to\": \"astyle:{i}\", \"selected\": " +
+					Num(m_settings.audioStyle) + ", \"label\": " + Json(T("Anzeige der Audio-Logs", "Audio log display")) + " }");
 		b.push_back(Link(T("Bibliothek neu einlesen", "Read the library again"), "rescan", m_scanning ? T("läuft …", "running …") : Num(static_cast<long long>(m_lib.size())) + T(" Bücher", " books"),
 			", \"icon\": \"E72C\""));
 		b.push_back(Block("note", T("Bücher-Ordner: ", "Books folder: ") + std::string("Data\\SFSE\\Plugins\\StarPhoneReader\\books")));
@@ -1141,6 +1144,10 @@ namespace Reader
 			m_settings.pickup = std::clamp(std::atoi(t.c_str() + 7), 0, 2);
 			SaveSettings();
 			Show();
+		} else if (StartsWith(t, "astyle:")) {
+			m_settings.audioStyle = std::clamp(std::atoi(t.c_str() + 7), 0, 1);
+			SaveSettings();
+			Show();
 		} else if (StartsWith(t, "gsort:")) {
 			m_settings.gameSort = std::clamp(std::atoi(t.c_str() + 6), 0, 1);
 			SaveSettings();
@@ -1312,6 +1319,12 @@ namespace Reader
 	{
 		switch (a_key) {
 		case kEnter: AudioToggle(); return 1;
+		case kLeft:
+		case kRight:
+			m_settings.audioStyle = 1 - m_settings.audioStyle;
+			SaveSettings();
+			RedrawAudio();
+			return 1;
 		case kBack:
 			m_host.SetTimer("audio", 0);  // it plays on in the game
 			Go(View::kGame, "pop");
@@ -1336,11 +1349,13 @@ namespace Reader
 		v.total = m_audio.total;
 		v.t = AudioTime();
 		v.playing = m_audioPlaying;
+		v.style = m_settings.audioStyle;
 		v.status = m_audioStatus;
 		v.emptyText = T("Für dieses Audio-Log wurde kein Text gefunden. Abspielen geht trotzdem.",
 			"No transcript was found for this audio log. It can still play.");
 		v.approx = T("ca. ", "about ");
-		v.prompts = { { "Enter", m_audioPlaying ? T("Stopp", "Stop") : T("Abspielen", "Play") }, { T("Rücktaste", "Backspace"), T("Zurück", "Back") } };
+		v.prompts = { { "Enter", m_audioPlaying ? T("Stopp", "Stop") : T("Abspielen", "Play") }, { "\xE2\x86\x90\xE2\x86\x92", T("Anzeige", "Display") },
+			{ T("Rücktaste", "Backspace"), T("Zurück", "Back") } };
 		m_host.CanvasSize(m_canvasW, m_canvasH);
 		const int w = std::clamp(m_canvasW, 64, 2048), h = std::clamp(m_canvasH, 64, 2048);
 		m_audioDrawing = true;

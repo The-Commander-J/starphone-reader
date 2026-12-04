@@ -1,3 +1,9 @@
+## Neu in 0.3.7
+
+- **Lebendigere Audio-Anzeige**: Die Balken folgen jetzt einer nachgebildeten Stimme mit Wörtern, Silben und Pausen. Nach einem Satz wird es kurz still, der Ausschlag geht schnell hoch und sinkt langsam wie bei einem echten Pegelmesser.
+- **Mitlesen**: Im Text wird Wort für Wort hell, was gerade gesprochen wird. Das aktuelle Wort ist unterstrichen.
+- **Oszilloskop**: Eine zweite Darstellung mit einer leuchtenden Linie. Mit ← → im Player umschalten, oder in den Einstellungen unter „Anzeige der Audio-Logs“.
+
 ## Neu in 0.3.6
 
 - **Ohne Text**: Skill-Magazine (z. B. „Mining Monthly“) und andere Bücher ohne eigenen Text stehen nicht mehr in der Inventarliste.

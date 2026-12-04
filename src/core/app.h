@@ -22,7 +22,7 @@
 namespace Reader
 {
 	inline constexpr const char* kAppId = "commanderj.reader";
-	inline constexpr const char* kVersion = "0.3.6";
+	inline constexpr const char* kVersion = "0.3.7";
 
 	// the phone's event numbers (StarPhoneAPI.h)
 	enum EventType { kOpen = 1, kClose = 2, kLink = 3, kKey = 4, kLanguage = 5, kPhone = 6, kText = 7, kDialog = 8, kTimer = 9, kFetch = 10, kAction = 11, kTopic = 12 };
@@ -115,6 +115,7 @@ namespace Reader
 		bool widget = true;
 		bool solnet = true;
 		int  gameSort = 0;  // books you carry: 0 newest first, 1 by name
+		int  audioStyle = 0;  // audio logs: 0 bars, 1 scope
 		int  pickup = 1;    // a book / note / audio log picked up: 0 nothing, 1 a message, 2 open it in the reader
 
 		std::string Save() const;

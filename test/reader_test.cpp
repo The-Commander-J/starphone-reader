@@ -844,6 +844,21 @@ namespace
 			host2.Drain();
 		}
 		SavePng(host2.images["audio"], "audio-stopped.png");
+		// left / right: the other display (scope), kept in the settings
+		app2.OnEvent(Key(kRight));
+		{
+			bool saved = false;
+			for (const auto& [k, val] : host2.store) saved = saved || val.find("astyle=1") != std::string::npos;
+			CHECK(saved);
+		}
+		app2.OnEvent(Key(kEnter));
+		host2.nowMs += 2500;
+		app2.OnEvent({ kTimer, "audio", 0, 0, "" });
+		host2.Drain();
+		SavePng(host2.images["audio"], "audio-scope.png");
+		app2.OnEvent(Key(kEnter));
+		app2.OnEvent(Key(kLeft));
+		host2.Drain();
 		host2.canvasW = 756, host2.canvasH = 1230;
 		// it plays on when the player leaves, and ends by itself after the estimated length
 		app2.OnEvent(Key(kEnter));
