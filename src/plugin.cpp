@@ -385,6 +385,15 @@ namespace
 			if (const int32_t r = g_api->Action(g_app, a_action.c_str(), a_args.c_str(), a_tag.c_str()); r != 0) REX::WARN("action {}: the phone refused it ({})", a_action, r);
 		}
 
+		int PhoneOut() override
+		{
+			if (!HAS(GetState)) return -1;
+			StarPhoneState st{};
+			st.size = sizeof(st);
+			if (g_api->GetState(&st) != 0) return -1;
+			return st.phone_out ? 1 : 0;
+		}
+
 		void Subscribe(const std::string& a_topic) override
 		{
 			if (!HAS(Subscribe)) return;

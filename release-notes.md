@@ -1,3 +1,7 @@
+## Neu in 0.3.5
+
+- **Im Reader öffnen**: Ist das Handy beim Aufsammeln weggesteckt, öffnet sich der Fund jetzt, sobald du das Handy das nächste Mal herausnimmst (vorher erst beim nächsten Öffnen des Readers).
+
 ## Neu in 0.3.4
 
 - **Audio-Player**: Play- und Stopp-Symbol sitzen jetzt genau in der Mitte des Knopfs. Der Knopf ist hell wie die Auswahl des Handys statt orange.

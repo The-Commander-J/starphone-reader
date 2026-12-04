@@ -879,9 +879,14 @@ namespace Reader
 			return 0;
 		case kAction:
 			if (t == "pickup") {
-				// open_app did not work (the phone is away): the item opens when the reader opens next
-				if (!ev.value) m_host.Log("picked up: the reader opens it next time (" + ev.text + ")");
-				else m_pickupId.clear();
+				// open_app did not work (the phone is away): it opens when the phone is taken out (watched by a timer),
+				// or else when the reader opens next
+				if (!ev.value) {
+					m_host.Log("picked up: opens when the phone is taken out (" + ev.text + ")");
+					if (!m_pickupId.empty()) m_host.SetTimer("pickup", 300);
+				} else {
+					m_pickupId.clear();
+				}
 			}
 			return 0;
 		case kTopic:
@@ -909,6 +914,15 @@ namespace Reader
 			}
 			return 0;
 		case kTimer:
+			if (t == "pickup") {
+				if (m_pickupId.empty() || m_settings.pickup != 2) {
+					m_host.SetTimer("pickup", 0);
+				} else if (m_host.PhoneOut() == 1) {
+					m_host.SetTimer("pickup", 0);
+					m_host.Action("open_app", "{ \"id\": \"commanderj.reader\", \"path\": " + Json("gb/" + m_pickupId) + " }", "pickup");
+				}
+				return 0;
+			}
 			if (t == "audio") {
 				if (m_view != View::kAudio) {
 					m_host.SetTimer("audio", 0);

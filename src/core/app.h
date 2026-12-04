@@ -22,7 +22,7 @@
 namespace Reader
 {
 	inline constexpr const char* kAppId = "commanderj.reader";
-	inline constexpr const char* kVersion = "0.3.4";
+	inline constexpr const char* kVersion = "0.3.5";
 
 	// the phone's event numbers (StarPhoneAPI.h)
 	enum EventType { kOpen = 1, kClose = 2, kLink = 3, kKey = 4, kLanguage = 5, kPhone = 6, kText = 7, kDialog = 8, kTimer = 9, kFetch = 10, kAction = 11, kTopic = 12 };
@@ -80,6 +80,8 @@ namespace Reader
 		virtual void Subscribe(const std::string& /*a_topic*/) {}
 		// ask the phone to act ("open_app", "message"); answered by a kAction event with target a_tag
 		virtual void Action(const std::string& /*a_action*/, const std::string& /*a_argsJson*/, const std::string& /*a_tag*/) {}
+		// 1 while the phone is in the player's hand, 0 put away, -1 not known
+		virtual int PhoneOut() { return -1; }
 
 		// the pixels a canvas page fills (the phone's screen under its status bar); the default is the upright
 		// 756 x 1332 screen

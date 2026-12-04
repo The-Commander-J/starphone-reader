@@ -133,6 +133,8 @@ namespace
 		void    SetTimer(const std::string& tag, int ms) override { timers[tag] = ms; }
 		std::vector<std::string> topics;
 		void    Subscribe(const std::string& t) override { topics.push_back(t); }
+		int     phoneOut = 0;
+		int     PhoneOut() override { return phoneOut; }
 		std::vector<std::tuple<std::string, std::string, std::string>> actions;
 		void    Action(const std::string& a, const std::string& args, const std::string& tag) override { actions.emplace_back(a, args, tag); }
 		int     sceneState = -1;
@@ -757,6 +759,15 @@ namespace
 		app2.OnEvent({ kTopic, "item_added", 0, 0, R"([{"id":"0002956C","name":"Frankenstein","type":"OTHR","count":1}])" });
 		CHECK(std::get<0>(host2.actions.back()) == "open_app" && std::get<1>(host2.actions.back()).find("gb/0002956C") != std::string::npos);
 		app2.OnEvent({ kAction, "pickup", 0, 0, "the phone is away" });
+		CHECK(host2.timers["pickup"] == 300);
+		const auto acts = host2.actions.size();
+		app2.OnEvent({ kTimer, "pickup", 0, 0, "" });
+		CHECK(host2.actions.size() == acts);  // still away
+		host2.phoneOut = 1;
+		app2.OnEvent({ kTimer, "pickup", 0, 0, "" });
+		CHECK(host2.actions.size() == acts + 1 && std::get<0>(host2.actions.back()) == "open_app" && host2.timers["pickup"] == 0);
+		host2.phoneOut = 0;
+		app2.OnEvent({ kAction, "pickup", 0, 0, "the phone is away" });  // missed it: the reader still opens it next time
 		app2.OnEvent({ kClose, "", 0, 0, "" });
 		app2.OnEvent({ kOpen, "", 0, 0, "" });
 		host2.Drain();
