@@ -1238,7 +1238,7 @@ namespace Reader
 
 	void App::CheckAudioIds()
 	{
-		// which books are audio logs: the plugin files are read on the worker
+		// which books are audio logs, and which have nothing to read: the plugin files are read on the worker
 		std::vector<std::pair<std::string, GameBookSource>> books;
 		for (const auto& [id, name] : m_gameBooks) {
 			GameBookSource src;
@@ -1247,11 +1247,19 @@ namespace Reader
 		if (books.empty()) return;
 		const std::string dir = m_host.GameDataDir();
 		m_host.Post([this, books, dir]() -> std::function<void()> {
-			std::set<std::string> audio;
-			for (const auto& [id, src] : books)
-				if (IsAudioLog(dir, src.plugin, uint32_t(std::strtoul(id.c_str(), nullptr, 16)))) audio.insert(id);
-			return [this, audio]() {
-				if (audio == m_audioIds) return;
+			std::set<std::string> audio, empty;
+			for (const auto& [id, src] : books) {
+				const uint32_t formId = uint32_t(std::strtoul(id.c_str(), nullptr, 16));
+				if (IsAudioLog(dir, src.plugin, formId)) audio.insert(id);
+				else if (IsEmptyBook(dir, src.plugin, formId)) empty.insert(id);
+			}
+			return [this, audio, empty]() {
+				// books with nothing to read (skill magazines) leave the list
+				const auto before = m_gameBooks.size();
+				m_gameBooks.erase(std::remove_if(m_gameBooks.begin(), m_gameBooks.end(), [&](const auto& b) { return empty.count(b.first) != 0; }),
+					m_gameBooks.end());
+				if (m_gameBooks.size() != before) m_host.Log("inventory: " + Num(static_cast<long long>(before - m_gameBooks.size())) + " without text left out");
+				if (audio == m_audioIds && m_gameBooks.size() == before) return;
 				m_audioIds = audio;
 				if (m_view == View::kGame) Show();
 			};

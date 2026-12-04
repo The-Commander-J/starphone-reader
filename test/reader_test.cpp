@@ -199,17 +199,37 @@ namespace
 	}
 
 	// a GNRL BA2 (version 1) with zlib-packed files
-	std::string Ba2(const std::vector<std::pair<std::string, std::string>>& a_files)
+	// an LZ4 block of literals only (valid LZ4, no matches)
+	std::string Lz4Literals(const std::string& a_data)
+	{
+		std::string o;
+		std::size_t n = a_data.size();
+		if (n < 15) {
+			o += char(n << 4);
+		} else {
+			o += char(0xF0);
+			n -= 15;
+			while (n >= 255) o += char(255), n -= 255;
+			o += char(n);
+		}
+		return o + a_data;
+	}
+
+	std::string Ba2(const std::vector<std::pair<std::string, std::string>>& a_files, bool a_lz4 = false)
 	{
 		std::vector<std::string> packed;
 		for (const auto& [name, bytes] : a_files) {
+			if (a_lz4) {
+				packed.push_back(Lz4Literals(bytes));
+				continue;
+			}
 			uLongf      n = compressBound(uLong(bytes.size()));
 			std::string z(n, '\0');
 			compress(reinterpret_cast<Bytef*>(z.data()), &n, reinterpret_cast<const Bytef*>(bytes.data()), uLong(bytes.size()));
 			z.resize(n);
 			packed.push_back(z);
 		}
-		const uint64_t headerSize = 24, recordsSize = 36 * a_files.size();
+		const uint64_t headerSize = a_lz4 ? 36 : 24, recordsSize = 36 * a_files.size();
 		uint64_t       at = headerSize + recordsSize;
 		std::string    records, blobs;
 		for (std::size_t i = 0; i < a_files.size(); ++i) {
@@ -230,11 +250,15 @@ namespace
 			names += name;
 		}
 		std::string o = "BTDX";
-		Put32(o, 1);
+		Put32(o, a_lz4 ? 3 : 1);
 		o += "GNRL";
 		Put32(o, uint32_t(a_files.size()));
 		const uint64_t nameOffset = at;
 		o.append(reinterpret_cast<const char*>(&nameOffset), 8);
+		if (a_lz4) {
+			o += std::string(8, '\0');
+			Put32(o, 3);  // compression: LZ4
+		}
 		return o + records + blobs + names;
 	}
 
@@ -356,9 +380,13 @@ namespace
 		WriteFile(data / "Strings" / "starfield_en.ilstrings",
 			DlStrings({ { 0x900, "Day one. <Alias=Player> is listening." }, { 0x901, "The signal is getting stronger every night, and nobody believes me." }, { 0x902, "Final words." } }));
 		WriteFile(data / "Strings" / "starfield_en.strings", Strings({ { 0x500, "Dr. Vale" }, { 0x501, "Day 12" } }));
+		// a DLC whose strings sit in an archive not called "... - Localization.ba2", packed with LZ4 (BA2 version 3)
+		WriteFile(data / "SFBGS050 - Main.ba2", Ba2({ { "Strings\\sfbgs050_en.dlstrings", DlStrings({ { 77, std::string(40, 'x') + " Armada orders." } }) } }, true));
 		WriteFile(data / "Starfield.esm", Plugin(true, 0,
 			Rec("BOOK", 0x2956C3, Sub("EDID", "Frank") + Sub("FULL", Id4(9)) + Sub("DESC", Id4(0x1234)), true) +
-			Rec("BOOK", 0x77, Sub("DESC", Id4(7)), false) + audioBook, quest));
+			Rec("BOOK", 0x77, Sub("DESC", Id4(7)), false) + audioBook +
+			Rec("BOOK", 0x88, Sub("DESC", Id4(7)) + Sub("DNAM", std::string(1, char(0x10)) + std::string(16, '\0')), false) +  // a skill magazine
+			Rec("BOOK", 0x89, Sub("EDID", "Blank"), false), quest));
 		WritePlain(data);
 		return data;
 	}
@@ -378,6 +406,12 @@ namespace
 			CHECK(log.lines[1].start == log.lines[0].length && log.total > 6.0);
 		}
 		CHECK(!ReadAudioLog(Utf8(data), "Starfield.esm", 0x2956C3, "en", "", log, err));
+		CHECK(IsEmptyBook(Utf8(data), "Starfield.esm", 0x88) && IsEmptyBook(Utf8(data), "Starfield.esm", 0x89));
+		CHECK(!IsEmptyBook(Utf8(data), "Starfield.esm", 0x77) && !IsEmptyBook(Utf8(data), "Starfield.esm", 0x3A0001) && !IsEmptyBook(Utf8(data), "Nothing.esm", 1));
+		CHECK(ReadGameBookPages(Utf8(data), "SFBGS050.esm", 0x03000001, 77, "en", "", pages, err) && pages.size() == 1 && pages[0].find("Armada orders.") != std::string::npos);
+		std::string lz;
+		CHECK(Lz4Block("\x35" "abc" "\x03\x00" "\x00", 7, lz, 12) && lz == "abcabcabcabc");
+		CHECK(!Lz4Block("\x35" "abc" "\x09\x00", 6, lz, 12));  // an offset before the start
 		CHECK(ReadGameBookPages(Utf8(data), "Starfield.esm", 0x002956C3, 0xDEAD, "de", "Kris", pages, err));  // no German file: English
 		CHECK(pages.size() == 2 && pages[0] == "Dear Kris,\nit & works." && pages[1] == "Second page\nline two");
 		CHECK(PluginBookDesc(Utf8(data), "Starfield.esm", 0x77, err).textId == 7);
@@ -752,6 +786,11 @@ namespace
 		app2.OnEvent(Link("gsort:1"));
 		CHECK(order() == std::vector<std::string>({ "Alpha", "Beta", "Gamma" }) && app2.CurrentSettings().gameSort == 1);
 		app2.OnEvent(Link("gsort:0"));
+		// a skill magazine has nothing to read: left out of the list
+		host2.books["00000088"] = { "Starfield.esm", 0 };
+		app2.OnEvent({ kFetch, "inv", 0, 1, R"([{"id":"00000088","name":"Mining Monthly","type":"OTHR"},{"id":"00000B01","name":"Alpha","type":"OTHR"}])" });
+		host2.Drain();
+		CHECK(!host2.Has("link", "Mining Monthly") && host2.Has("link", "Alpha"));
 		// picked up: a message by default; "open it": at once (phone in hand) or when the reader opens next
 		CHECK(!host2.actions.empty() && std::get<0>(host2.actions.back()) == "message" && std::get<1>(host2.actions.back()).find("Gamma") != std::string::npos);
 		app2.OnEvent(Link("pickup:2"));

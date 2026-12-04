@@ -1,3 +1,8 @@
+## Neu in 0.3.6
+
+- **Ohne Text**: Skill-Magazine (z. B. „Mining Monthly“) und andere Bücher ohne eigenen Text stehen nicht mehr in der Inventarliste.
+- **DLC- und Creation-Texte**: Der Reader sucht die Texte jetzt in allen Archiven eines DLCs, nicht nur in „… - Localization.ba2“, und entpackt auch LZ4-gepackte Archive.
+
 ## Neu in 0.3.5
 
 - **Im Reader öffnen**: Ist das Handy beim Aufsammeln weggesteckt, öffnet sich der Fund jetzt, sobald du das Handy das nächste Mal herausnimmst (vorher erst beim nächsten Öffnen des Readers).

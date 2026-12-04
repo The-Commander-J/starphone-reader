@@ -14,7 +14,7 @@
 
 namespace Reader
 {
-	// one file out of a general (GNRL) BA2 archive, version 1..3, stored or zlib-packed (LZ4 is not supported);
+	// one file out of a general (GNRL) BA2 archive, version 1..3, stored, zlib- or LZ4-packed;
 	// a_name compares without case, with '/' or '\'
 	bool ReadBa2File(const std::string& a_archiveUtf8, const std::string& a_name, std::string& a_out, std::string& a_error);
 
@@ -52,6 +52,7 @@ namespace Reader
 		bool        found = false;
 		uint32_t    textId = 0;  // DESC: the string id in a localized plugin
 		std::string text;        // DESC otherwise
+		uint32_t    flags = 0;  // DNAM: 0x01 advances a skill, 0x04 teaches a spell, 0x10 gives a perk (skill magazines)
 		uint32_t    slateType = 0;
 		uint32_t    scene = 0;                         // GNAM: the scene an audio log plays (form id in the file)
 		uint32_t    headerLeft = 0, headerRight = 0;  // ENAM / FNAM: the data slate's two header lines (.strings ids)
@@ -73,6 +74,10 @@ namespace Reader
 		std::string            debug;  // what the transcript search found (for the log)
 	};
 	bool IsAudioLog(const std::string& a_dataDirUtf8, const std::string& a_plugin, uint32_t a_formId);
+	// nothing to read: a skill magazine, or a book without text of its own (false when the plugin cannot be read)
+	bool IsEmptyBook(const std::string& a_dataDirUtf8, const std::string& a_plugin, uint32_t a_formId);
+	// the LZ4 block format (BA2 version 3 archives with compression 3)
+	bool Lz4Block(const char* a_in, std::size_t a_inSize, std::string& a_out, std::size_t a_outSize);
 	// false if it is no audio log; true with an empty transcript if the dialogue could not be found (a_error says why)
 	bool ReadAudioLog(const std::string& a_dataDirUtf8, const std::string& a_plugin, uint32_t a_formId, const std::string& a_lang,
 		const std::string& a_player, AudioLog& a_out, std::string& a_error);

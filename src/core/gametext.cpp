@@ -30,6 +30,46 @@ namespace Reader
 		}
 	}
 
+	bool Lz4Block(const char* a_in, std::size_t a_inSize, std::string& a_out, std::size_t a_outSize)
+	{
+		// the LZ4 block format: tokens of literal length / match length, then literals, then a 2-byte offset back
+		a_out.assign(a_outSize, '\0');
+		std::size_t ip = 0, op = 0;
+		auto        u8 = [&](std::size_t i) { return static_cast<unsigned char>(a_in[i]); };
+		while (ip < a_inSize) {
+			const unsigned token = u8(ip++);
+			std::size_t    lit = token >> 4;
+			if (lit == 15) {
+				unsigned char b = 255;
+				while (b == 255) {
+					if (ip >= a_inSize) return false;
+					b = u8(ip++);
+					lit += b;
+				}
+			}
+			if (lit > a_inSize - ip || lit > a_outSize - op) return false;
+			std::memcpy(a_out.data() + op, a_in + ip, lit);
+			ip += lit, op += lit;
+			if (ip >= a_inSize) break;  // the last sequence has literals only
+			if (ip + 2 > a_inSize) return false;
+			const std::size_t offset = std::size_t(u8(ip)) | (std::size_t(u8(ip + 1)) << 8);
+			ip += 2;
+			if (offset == 0 || offset > op) return false;
+			std::size_t len = (token & 15) + 4;
+			if ((token & 15) == 15) {
+				unsigned char b = 255;
+				while (b == 255) {
+					if (ip >= a_inSize) return false;
+					b = u8(ip++);
+					len += b;
+				}
+			}
+			if (len > a_outSize - op) return false;
+			for (std::size_t k = 0; k < len; ++k, ++op) a_out[op] = a_out[op - offset];  // may overlap
+		}
+		return op == a_outSize;
+	}
+
 	bool ReadBa2File(const std::string& a_archive, const std::string& a_name, std::string& a_out, std::string& a_error)
 	{
 		const auto      path = PathFromUtf8(a_archive);
@@ -83,7 +123,10 @@ namespace Reader
 				a_out = std::move(raw);
 				return true;
 			}
-			if (compression == 3) return a_error = a_archive + " uses LZ4, which the reader cannot unpack", false;
+			if (compression == 3) {
+				if (!Lz4Block(raw.data(), raw.size(), a_out, e.size)) return a_error = "cannot unpack " + a_name + " (LZ4)", false;
+				return true;
+			}
 			a_out.assign(e.size, '\0');
 			uLongf outLen = e.size;
 			if (uncompress(reinterpret_cast<Bytef*>(a_out.data()), &outLen, reinterpret_cast<const Bytef*>(raw.data()), uLong(raw.size())) != Z_OK ||
@@ -154,7 +197,17 @@ namespace Reader
 			std::string     err;
 			bool            found = false;
 			std::error_code ec;
-			for (const auto& ba2 : { data / PathFromUtf8(stem + " - Localization.ba2"), data / "Starfield - Localization.ba2" }) {
+			// "<plugin> - Localization.ba2" first, then the plugin's other archives (DLC and Creations name them
+			// differently), then the game's own
+			std::vector<std::filesystem::path> archives{ data / PathFromUtf8(stem + " - Localization.ba2") };
+			const std::string                  prefix = Lower(stem) + " - ";
+			for (auto it = std::filesystem::directory_iterator(data, ec); !ec && it != std::filesystem::directory_iterator(); it.increment(ec)) {
+				const auto name = Lower(Utf8(it->path().filename()));
+				if (name.size() > 4 && name.compare(name.size() - 4, 4, ".ba2") == 0 && name.rfind(prefix, 0) == 0 && it->path() != archives[0]) archives.push_back(it->path());
+			}
+			ec.clear();
+			archives.push_back(data / "Starfield - Localization.ba2");
+			for (const auto& ba2 : archives) {
 				if (!std::filesystem::exists(ba2, ec)) continue;
 				if (ReadBa2File(Utf8(ba2), "strings/" + file, bytes, err)) {
 					found = true;
@@ -394,8 +447,9 @@ namespace Reader
 						while (!d.text.empty() && d.text.back() == '\0') d.text.pop_back();
 					}
 					d.found = true;
-				} else if (Is(a_type, "DNAM") && a_n >= 17) {
-					d.slateType = U32(a_p + 13);  // flags (1), teaches (4), text offset x / y (8), data slate type (4)
+				} else if (Is(a_type, "DNAM") && a_n >= 1) {
+					d.flags = static_cast<unsigned char>(a_p[0]);
+					if (a_n >= 17) d.slateType = U32(a_p + 13);  // flags (1), teaches (4), text offset x / y (8), data slate type (4)
 				} else if (Is(a_type, "GNAM") && a_n == 4) {
 					d.scene = U32(a_p);
 				} else if (Is(a_type, "ENAM") && a_n == 4 && a_localized) {
@@ -546,6 +600,15 @@ namespace Reader
 		std::string err;
 		const auto  d = PluginBookDesc(a_dataDir, a_plugin, a_formId, err);
 		return d.found && d.slateType == kSlateAudio && d.scene != 0;
+	}
+
+	bool IsEmptyBook(const std::string& a_dataDir, const std::string& a_plugin, uint32_t a_formId)
+	{
+		std::string err;
+		const auto  d = PluginBookDesc(a_dataDir, a_plugin, a_formId, err);
+		if (!d.found || (d.slateType == kSlateAudio && d.scene != 0)) return false;
+		// a skill magazine (teaches a perk) or a book without any text of its own
+		return (d.flags & 0x10) != 0 || (d.textId == 0 && Trim(d.text).empty());
 	}
 
 	bool ReadAudioLog(const std::string& a_dataDir, const std::string& a_plugin, uint32_t a_formId, const std::string& a_lang,
