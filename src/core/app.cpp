@@ -80,7 +80,7 @@ namespace Reader
 	std::string Settings::Save() const
 	{
 		return "size=" + Num(size) + ";lang=" + Num(language) + ";sort=" + Num(sort) + ";view=" + Num(view) + ";widget=" + (widget ? "1" : "0") +
-		       ";solnet=" + (solnet ? "1" : "0") + ";gsort=" + Num(gameSort) + ";pickup=" + Num(pickup) + ";astyle=" + Num(audioStyle);
+		       ";solnet=" + (solnet ? "1" : "0") + ";gsort=" + Num(gameSort) + ";pickup=" + Num(pickup) + ";aview=" + Num(audioStyle);
 	}
 
 	void Settings::Load(const std::string& a_text)
@@ -98,7 +98,7 @@ namespace Reader
 			else if (k == "solnet") solnet = v != 0;
 			else if (k == "gsort") gameSort = std::clamp(v, 0, 1);
 			else if (k == "pickup") pickup = std::clamp(v, 0, 2);
-			else if (k == "astyle") audioStyle = std::clamp(v, 0, 1);
+			else if (k == "aview") audioStyle = std::clamp(v, 0, 2);  // "astyle" (0.3.7, bars first) is left behind on purpose
 		}
 	}
 
@@ -705,7 +705,7 @@ namespace Reader
 		b.push_back("{ \"choice\": [" + Json(T("Nichts", "Nothing")) + ", " + Json(T("Nachricht", "Message")) + ", " + Json(T("Im Reader öffnen", "Open in the reader")) +
 					"], \"to\": \"pickup:{i}\", \"selected\": " + Num(m_settings.pickup) + ", \"label\": " +
 					Json(T("Buch, Notiz oder Audio-Log aufgesammelt", "Book, note or audio log picked up")) + " }");
-		b.push_back("{ \"choice\": [" + Json(T("Balken", "Bars")) + ", " + Json(T("Oszilloskop", "Oscilloscope")) + "], \"to\": \"astyle:{i}\", \"selected\": " +
+		b.push_back("{ \"choice\": [" + Json(T("Oszilloskop", "Oscilloscope")) + ", " + Json(T("Balken", "Bars")) + ", " + Json("Ring") + "], \"to\": \"aview:{i}\", \"selected\": " +
 					Num(m_settings.audioStyle) + ", \"label\": " + Json(T("Anzeige der Audio-Logs", "Audio log display")) + " }");
 		b.push_back(Link(T("Bibliothek neu einlesen", "Read the library again"), "rescan", m_scanning ? T("läuft …", "running …") : Num(static_cast<long long>(m_lib.size())) + T(" Bücher", " books"),
 			", \"icon\": \"E72C\""));
@@ -1144,8 +1144,8 @@ namespace Reader
 			m_settings.pickup = std::clamp(std::atoi(t.c_str() + 7), 0, 2);
 			SaveSettings();
 			Show();
-		} else if (StartsWith(t, "astyle:")) {
-			m_settings.audioStyle = std::clamp(std::atoi(t.c_str() + 7), 0, 1);
+		} else if (StartsWith(t, "aview:")) {
+			m_settings.audioStyle = std::clamp(std::atoi(t.c_str() + 6), 0, 2);
 			SaveSettings();
 			Show();
 		} else if (StartsWith(t, "gsort:")) {
@@ -1321,7 +1321,7 @@ namespace Reader
 		case kEnter: AudioToggle(); return 1;
 		case kLeft:
 		case kRight:
-			m_settings.audioStyle = 1 - m_settings.audioStyle;
+			m_settings.audioStyle = (m_settings.audioStyle + (a_key == kRight ? 1 : 2)) % 3;
 			SaveSettings();
 			RedrawAudio();
 			return 1;

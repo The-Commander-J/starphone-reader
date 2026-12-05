@@ -19,7 +19,7 @@ namespace Reader
 		double                 total = 0.0;  // seconds (estimated); 0: unknown
 		double                 t = 0.0;      // seconds since start
 		bool                   playing = false;
-		int                    style = 0;  // 0 bars, 1 scope
+		int                    style = 0;  // 0 scope, 1 bars, 2 ring
 		std::string            status;     // an error or a hint, shown instead of the transcript when set
 		std::string            emptyText;  // shown when there are no lines
 		std::string            approx;     // "ca. "

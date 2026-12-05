@@ -175,22 +175,6 @@ namespace Reader
 				for (int k = 0; k < 10; ++k) best = std::max(best, Raw(t - k * dt) * float(std::exp(-k * dt / fall)));
 				return best;
 			}
-
-			// the word spoken (or last spoken) at a_t in line a_line: index, -1 before the first; a_sounding: still speaking it
-			int WordAt(int a_line, double t, bool& a_sounding) const
-			{
-				a_sounding = false;
-				if (a_line < 0 || a_line >= int(lines.size())) return -1;
-				int at = -1;
-				for (int i = 0; i < int(lines[std::size_t(a_line)].size()); ++i) {
-					const auto& w = lines[std::size_t(a_line)][std::size_t(i)];
-					if (t >= w.start) {
-						at = i;
-						a_sounding = t < w.speak;
-					}
-				}
-				return at;
-			}
 		};
 
 		// one pixel column of a glowing line from a_ya to a_yb (any order)
@@ -225,6 +209,57 @@ namespace Reader
 		char      buf[16];
 		std::snprintf(buf, sizeof(buf), "%d:%02d", s / 60, s % 60);
 		return buf;
+	}
+
+	namespace
+	{
+		// the ring style: bars all round the button, the spoken part in colour, moved by the voice; returns the
+		// button's middle, a_textTop: where the words go
+		int DrawRing(Canvas& c, const AudioView& v, const Voice& voice, const std::string& all, uint32_t seed, int W, int top, int waveH, float r,
+			float sf, float u, float fraction, double shownT, int& a_textTop)
+		{
+			const int   blockH = waveH + int(2.0f * r);
+			const float rMax = std::min(float(blockH) * 0.5f, float(W) * 0.42f);
+			const int   cy = top + blockH / 2;
+			const float r0 = r * 1.32f;
+			const float len = std::max(4.0f, rMax - r0);
+			const float barW = std::max(2.5f, u * 0.008f);
+			const int   n = std::clamp(int(2.0f * kPi * r0 / (barW * 2.3f)), 36, 120);
+			const float tt = float(v.t);
+			const float head = fraction * float(n);
+			for (int i = 0; i < n; ++i) {
+				const float f = (float(i) + 0.5f) / float(n);
+				const float grain = 0.75f + 0.25f * float((seed >> (i % 24)) & 1u) * std::fabs(std::sin(float(i) * 1.7f + float(seed % 97)));
+				const float still = Loudness(all, f) * grain;
+				float       amp = still * 0.55f;
+				if (v.playing) {
+					// the voice runs round from the play head, a little later the farther away
+					float d = std::fabs(float(i) + 0.5f - head);
+					d = std::min(d, float(n) - d);
+					const float lvl = voice.Level(v.t - double(d) * 0.006);
+					// smooth lobes round the ring that turn slowly, a little grain on top
+					const float band = (0.72f + 0.28f * std::sin(2.0f * kPi * f * 3.0f + tt * 0.9f + float(seed % 13)) * std::sin(2.0f * kPi * f * 5.0f - tt * 0.6f)) *
+					                   (0.88f + 0.12f * grain);
+					amp = std::max(still * 0.2f, std::clamp(lvl * band * 1.15f, 0.0f, 1.0f));
+				}
+				const float l = std::max(barW, len * std::clamp(amp, 0.05f, 1.0f));
+				const bool  spoken = v.total > 0.0 ? f <= fraction && (v.playing || v.t > 0.0) : v.playing;
+				const Rgb   col = spoken ? StripeAt(f) : kLine;
+				const float a = 2.0f * kPi * f;
+				const float dx = std::sin(a), dy = -std::cos(a);
+				// a rounded bar: dots along the ray
+				const float step = std::max(1.0f, barW * 0.4f);
+				for (float s = 0.0f; s <= l - barW; s += step)
+					c.FillCircle(int(std::lround(float(W) * 0.5f + dx * (r0 + barW * 0.5f + s))), int(std::lround(float(cy) + dy * (r0 + barW * 0.5f + s))), barW * 0.5f, col);
+			}
+			// time under the ring: "0:04 / ca. 0:16"
+			std::string t = Clock(shownT);
+			if (v.total > 0.0) t += "  /  " + v.approx + Clock(v.total);
+			const int ty = cy + int(rMax) + int(u * 0.015f);
+			c.TextCentered(W / 2, ty, t, sf, kDim);
+			a_textTop = ty + int(sf * 1.4f) + int(u * 0.03f);
+			return cy;
+		}
 	}
 
 	Image DrawAudio(const AudioView& v, int W, int H)
@@ -278,7 +313,12 @@ namespace Reader
 		const uint32_t seed = Hash(all);
 		const int      cur = CurrentLine(v.lines, v.t);
 		const float    tt = float(v.t);
-		if (v.style == 1) {
+		const float r = std::min(u * 0.075f, float(room) * 0.11f);  // the button
+		const float sf = u * 0.032f;
+		int         by = 0, textTop = 0;
+		if (v.style == 2) {
+			by = DrawRing(c, v, voice, all, seed, W, waveTop, waveH, r, sf, u, fraction, shownT, textTop);
+		} else if (v.style == 0) {
 			// scope: a thin progress line under a glowing trace; the trace leaves a short afterglow
 			const int py = waveTop + waveH - std::max(2, H / 300);
 			const int pw = x1 - x0;
@@ -341,17 +381,18 @@ namespace Reader
 			}
 		}
 
-		// time: spoken / all (estimated)
-		const float sf = u * 0.032f;
-		y = waveTop + waveH + int(u * 0.02f);
-		const std::string left = Clock(shownT);
-		const std::string right = v.total > 0.0 ? v.approx + Clock(v.total) : std::string();
-		c.Text(x0, y, left, sf, kDim);
-		if (!right.empty()) c.Text(W - x0 - c.TextWidth(right, sf), y, right, sf, kDim);
+		if (v.style != 2) {
+			// time: spoken / all (estimated)
+			y = waveTop + waveH + int(u * 0.02f);
+			const std::string left = Clock(shownT);
+			const std::string right = v.total > 0.0 ? v.approx + Clock(v.total) : std::string();
+			c.Text(x0, y, left, sf, kDim);
+			if (!right.empty()) c.Text(W - x0 - c.TextWidth(right, sf), y, right, sf, kDim);
+			by = y + int(sf * 0.5f) + int(r * 0.9f);
+			textTop = by + int(r) + int(u * 0.035f);
+		}
 
 		// the button
-		const float r = std::min(u * 0.075f, float(room) * 0.11f);
-		const int   by = y + int(sf * 0.5f) + int(r * 0.9f);
 		// drawn shapes, not an icon font: exactly centred whatever font the game has
 		c.FillCircle(W / 2, by, r + std::max(2.0f, u * 0.006f), kLine);
 		c.FillCircle(W / 2, by, r, kInk);
@@ -366,7 +407,7 @@ namespace Reader
 		}
 
 		// the words: the line being spoken, the next one dimmer
-		y = by + int(r) + int(u * 0.035f);
+		y = textTop;
 		const float wf = u * 0.045f;
 		const int   maxW = W - 2 * pad;
 		auto        lineRoom = [&](float a_px) { return std::max(0, (bottom - y) / int(a_px * 1.25f)); };
@@ -398,18 +439,11 @@ namespace Reader
 				int         line;
 			};
 			std::vector<Row> rows;
-			std::vector<int> firstRow, wordIndex;  // wordIndex: the line's word each row starts with
+			std::vector<int> firstRow;
 			for (int i = 0; i < int(v.lines.size()); ++i) {
 				firstRow.push_back(int(rows.size()));
-				int count = 0;
-				for (auto& w : c.Wrap(v.lines[std::size_t(i)].text, lf2, maxW, 6)) {
-					wordIndex.push_back(count);
-					count += int(SplitWords(w).size());
-					rows.push_back({ std::move(w), i });
-				}
+				for (auto& w : c.Wrap(v.lines[std::size_t(i)].text, lf2, maxW, 6)) rows.push_back({ std::move(w), i });
 			}
-			bool      sounding = false;
-			const int spokenWord = voice.WordAt(cur, v.t, sounding);
 			// pixel top of each row
 			std::vector<int> top(rows.size());
 			int              yy = 0;
@@ -430,21 +464,6 @@ namespace Reader
 				if (ry + rowH < area0 || ry > area1) continue;
 				const int  li = rows[k].line;
 				const bool now = li == show;
-				if (now && li == cur && v.playing) {
-					// karaoke: the words already said bright, the coming ones dim, the one being said underlined
-					const auto        words = SplitWords(rows[k].text);
-					int               x = W / 2 - c.TextWidth(rows[k].text, lf2) / 2;
-					const int         spaceW = c.TextWidth("a a", lf2) - c.TextWidth("aa", lf2);
-					for (std::size_t n = 0; n < words.size(); ++n) {
-						const int  idx = wordIndex[k] + int(n);
-						const bool said = idx <= spokenWord;
-						const int  ww = c.TextWidth(words[n], lf2);
-						c.Text(x, ry, words[n], lf2, said ? kInk : kDim);
-						if (idx == spokenWord && sounding) c.Fill(x, ry + int(lf2 * 1.12f), ww, std::max(2, int(lf2 * 0.08f)), StripeAt(fraction));
-						x += ww + spaceW;
-					}
-					continue;
-				}
 				const Rgb col = now ? kInk : li < show ? kLine : kDim;
 				c.TextCentered(W / 2, ry, rows[k].text, lf2, col);
 			}

@@ -728,7 +728,7 @@ namespace Reader
 
 	double SpeechSeconds(const std::string& a_text)
 	{
-		// about 2.6 words a second, and a short breath between lines
+		// about 3 words a second, and a short breath between lines
 		int  words = 0;
 		bool in = false;
 		for (const char c : a_text) {
@@ -736,7 +736,7 @@ namespace Reader
 			if (!space && !in) ++words;
 			in = !space;
 		}
-		return std::max(1.5, double(words) / 2.6 + 0.6);
+		return std::max(1.5, double(words) / 3.0 + 0.5);
 	}
 
 	bool ReadGameBookPages(const std::string& a_dataDir, const std::string& a_plugin, uint32_t a_formId, uint32_t a_textId,

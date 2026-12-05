@@ -1,3 +1,11 @@
+## Neu in 0.3.8
+
+- **Tempo**: Der mitlaufende Text ist etwas schneller und passt besser zur Stimme.
+- **Ohne Wort-Markierung**: Die Hervorhebung einzelner Wörter ist wieder raus, es wird die ganze Zeile hervorgehoben.
+- **Oszilloskop als Standard**: Die Audio-Logs zeigen jetzt zuerst das Oszilloskop. Die Balken gibt es weiter als Option.
+- **Ring**: Neue dritte Anzeige mit Balken rund um den Play-Knopf. Der gesprochene Teil wird im Uhrzeigersinn farbig.
+- Umschalten mit ← → im Player oder in den Einstellungen unter „Anzeige der Audio-Logs“ (Oszilloskop, Balken, Ring).
+
 ## Neu in 0.3.7
 
 - **Lebendigere Audio-Anzeige**: Die Balken folgen jetzt einer nachgebildeten Stimme mit Wörtern, Silben und Pausen. Nach einem Satz wird es kurz still, der Ausschlag geht schnell hoch und sinkt langsam wie bei einem echten Pegelmesser.
