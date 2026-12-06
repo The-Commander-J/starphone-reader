@@ -1,3 +1,7 @@
+## Neu in 0.3.9
+
+- **Aufgesammelt**: Funde öffnen sich jetzt standardmäßig direkt im Reader. Die Option heißt kürzer „Öffnen“ (englisch „Open“) und passt so in den Knopf. Wer lieber nur eine Nachricht möchte, stellt in den Einstellungen „Nachricht“ ein.
+
 ## Neu in 0.3.8
 
 - **Tempo**: Der mitlaufende Text ist etwas schneller und passt besser zur Stimme.

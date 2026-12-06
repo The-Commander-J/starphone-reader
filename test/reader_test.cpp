@@ -791,8 +791,9 @@ namespace
 		app2.OnEvent({ kFetch, "inv", 0, 1, R"([{"id":"00000088","name":"Mining Monthly","type":"OTHR"},{"id":"00000B01","name":"Alpha","type":"OTHR"}])" });
 		host2.Drain();
 		CHECK(!host2.Has("link", "Mining Monthly") && host2.Has("link", "Alpha"));
-		// picked up: a message by default; "open it": at once (phone in hand) or when the reader opens next
-		CHECK(!host2.actions.empty() && std::get<0>(host2.actions.back()) == "message" && std::get<1>(host2.actions.back()).find("Gamma") != std::string::npos);
+		// picked up: opened by default, at once (phone in hand) or when the reader opens next; or just a message
+		CHECK(app2.CurrentSettings().pickup == 2);
+		CHECK(!host2.actions.empty() && std::get<0>(host2.actions.back()) == "open_app" && std::get<1>(host2.actions.back()).find("00000B03") != std::string::npos);
 		app2.OnEvent(Link("pickup:2"));
 		CHECK(app2.CurrentSettings().pickup == 2);
 		app2.OnEvent({ kTopic, "item_added", 0, 0, R"([{"id":"0002956C","name":"Frankenstein","type":"OTHR","count":1}])" });

@@ -80,7 +80,7 @@ namespace Reader
 	std::string Settings::Save() const
 	{
 		return "size=" + Num(size) + ";lang=" + Num(language) + ";sort=" + Num(sort) + ";view=" + Num(view) + ";widget=" + (widget ? "1" : "0") +
-		       ";solnet=" + (solnet ? "1" : "0") + ";gsort=" + Num(gameSort) + ";pickup=" + Num(pickup) + ";aview=" + Num(audioStyle);
+		       ";solnet=" + (solnet ? "1" : "0") + ";gsort=" + Num(gameSort) + ";pick=" + Num(pickup) + ";aview=" + Num(audioStyle);
 	}
 
 	void Settings::Load(const std::string& a_text)
@@ -97,7 +97,7 @@ namespace Reader
 			else if (k == "widget") widget = v != 0;
 			else if (k == "solnet") solnet = v != 0;
 			else if (k == "gsort") gameSort = std::clamp(v, 0, 1);
-			else if (k == "pickup") pickup = std::clamp(v, 0, 2);
+			else if (k == "pick") pickup = std::clamp(v, 0, 2);  // "pickup" (up to 0.3.8, a message first) is left behind on purpose
 			else if (k == "aview") audioStyle = std::clamp(v, 0, 2);  // "astyle" (0.3.7, bars first) is left behind on purpose
 		}
 	}
@@ -571,7 +571,7 @@ namespace Reader
 		}
 		b.push_back("{ \"hr\": true }");
 		b.push_back(Link(T("Bücher aus dem Inventar", "Books you carry"), "game", T("Bücher und Notizen aus dem Spiel", "Books and notes from the game"), ", \"icon\": \"E82D\""));
-		b.push_back("{ \"choice\": [" + Json(T("Nichts", "Nothing")) + ", " + Json(T("Nachricht", "Message")) + ", " + Json(T("Im Reader öffnen", "Open in the reader")) +
+		b.push_back("{ \"choice\": [" + Json(T("Nichts", "Nothing")) + ", " + Json(T("Nachricht", "Message")) + ", " + Json(T("Öffnen", "Open")) +
 					"], \"to\": \"pickup:{i}\", \"selected\": " + Num(m_settings.pickup) + ", \"label\": " +
 					Json(T("Buch, Notiz oder Audio-Log aufgesammelt", "Book, note or audio log picked up")) + " }");
 		b.push_back(Link(T("Bibliothek neu einlesen", "Read the library again"), "rescan", "", ", \"icon\": \"E72C\""));
@@ -702,7 +702,7 @@ namespace Reader
 		b.push_back("{ \"toggle\": " + Json(T("SolNet-Seite eBook-Bibliothek", "SolNet site eBook Library")) + ", \"to\": \"solnet:{on}\", \"on\": " +
 					(m_settings.solnet ? "true" : "false") + ", \"sub\": " +
 					Json(T("Listet deine Bücher in SolNet (ab dem nächsten Spielstart)", "Lists your books in SolNet (from the next game start)")) + " }");
-		b.push_back("{ \"choice\": [" + Json(T("Nichts", "Nothing")) + ", " + Json(T("Nachricht", "Message")) + ", " + Json(T("Im Reader öffnen", "Open in the reader")) +
+		b.push_back("{ \"choice\": [" + Json(T("Nichts", "Nothing")) + ", " + Json(T("Nachricht", "Message")) + ", " + Json(T("Öffnen", "Open")) +
 					"], \"to\": \"pickup:{i}\", \"selected\": " + Num(m_settings.pickup) + ", \"label\": " +
 					Json(T("Buch, Notiz oder Audio-Log aufgesammelt", "Book, note or audio log picked up")) + " }");
 		b.push_back("{ \"choice\": [" + Json(T("Oszilloskop", "Oscilloscope")) + ", " + Json(T("Balken", "Bars")) + ", " + Json("Ring") + "], \"to\": \"aview:{i}\", \"selected\": " +
