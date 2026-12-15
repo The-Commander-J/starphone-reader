@@ -605,9 +605,20 @@ namespace
 		CHECK(app.OnEvent(Key(kRight)) == 1 && app.Category() == 2);
 		CHECK(app.OnEvent(Key(kRight)) == 1 && app.Category() == 2);  // the last one: stays
 		app.OnEvent(Key(kLeft));
-		CHECK(app.OnEvent(Key(kLeft)) == 1 && app.CurrentView() == App::View::kLibrary && app.Category() == 0 && app.TabFocus());
-		CHECK(host.store["settings"].find("cat=0") != std::string::npos);
-		CHECK(app.OnEvent(Key(kDown)) == 1 && !app.TabFocus() && app.TileSelection() == 0);
+		CHECK(app.OnEvent(Key(kLeft)) == 1 && app.CurrentView() == App::View::kLibrary && app.Category() == 0 && !app.TabFocus());
+		CHECK(host.store["settings"].find("cat=0") != std::string::npos && app.TileSelection() == 0);
+		// Right at the right edge, in any row: the next category
+		app.OnEvent(Key(kDown));
+		app.OnEvent(Key(kRight));
+		CHECK(app.TileSelection() == 4 && app.Category() == 0);
+		app.OnEvent(Key(kRight));
+		CHECK(app.OnEvent(Key(kRight)) == 1 && app.Category() == 1 && app.CurrentView() == App::View::kGame);
+		app.OnEvent(Key(kLeft));
+		CHECK(app.Category() == 0 && app.TileSelection() == 5);
+		app.OnEvent(Key(kUp));
+		app.OnEvent(Key(kLeft));
+		app.OnEvent(Key(kLeft));
+		CHECK(app.TileSelection() == 0);
 		// the cursor comes back to the same book, even when reading it moves it in the order
 		app.OnEvent(Key(kRight));
 		app.OnEvent(Key(kRight));
@@ -633,7 +644,8 @@ namespace
 		app.OnEvent({ kOpen, "", 0, 0, "" });
 		host.Drain();
 		// the settings tile, then the list view for the rest
-		for (int i = 0; i < 6; ++i) app.OnEvent(Key(kRight));
+		app.OnEvent(Key(kDown));
+		app.OnEvent(Key(kDown));
 		app.OnEvent(Key(kEnter));
 		CHECK(app.CurrentView() == App::View::kSettings && host.LinkTo("x").empty());
 		app.OnEvent(Link("view:1"));
@@ -793,6 +805,11 @@ namespace
 		CHECK(app2.CurrentView() == App::View::kGame && app2.Category() == 1);
 		// back on the row it was opened from; Up / Down move, Enter opens, Back leaves the app
 		CHECK(app2.ListRows(1)[std::size_t(app2.ListSelection())].target == "gb:0001A2B3");
+		{
+			// opened: marked as read (an eye), no origin in the text
+			const auto r = app2.ListRows(1)[std::size_t(app2.ListSelection())];
+			CHECK(r.seen && r.sub.find("gelesen") != std::string::npos && r.sub.find("Starfield") == std::string::npos);
+		}
 		CHECK(app2.OnEvent(Key(kDown)) == 1 && app2.ListRows(1)[std::size_t(app2.ListSelection())].target == "gsortnext");
 		CHECK(app2.OnEvent(Key(kUp)) == 1 && app2.ListRows(1)[std::size_t(app2.ListSelection())].target == "gb:0001A2B3");
 		CHECK(app2.OnEvent(Key(kBack)) == 0);

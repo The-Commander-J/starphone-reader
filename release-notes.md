@@ -1,3 +1,9 @@
+## Neu in 0.4.1
+
+- **Gelesen-Markierung**: Bereits geöffnete Datenlogs und Audiologs werden etwas dunkler und tragen rechts ein Augen-Symbol.
+- **Ohne Herkunft**: Die Angabe Starfield / DLC / Mod ist aus der Liste verschwunden.
+- **Reiter wechseln**: In der Kachelansicht der eBooks wechselt → am rechten Rand (in jeder Reihe) zu den Datenlogs. Zurück geht es mit ←, die Auswahl steht dann wieder auf dem zuletzt gewählten Buch.
+
 ## Neu in 0.4.0
 
 - **Kategorien**: Oben im Reader stehen jetzt drei Reiter: *eBooks*, *Datenlogs* und *Audiologs* (die beiden letzten aus dem Inventar). In den Listen wechselst du mit ← →. In der Kachelansicht der eBooks drückst du in der obersten Reihe ↑, dann wechseln ← → die Kategorie und ↓ führt zurück zu den Büchern. Der Reader öffnet beim nächsten Mal wieder die zuletzt gewählte Kategorie.

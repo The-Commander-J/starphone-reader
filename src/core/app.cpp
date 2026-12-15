@@ -27,6 +27,8 @@ namespace Reader
 		// the special tiles after the books
 		enum Special { kSortTile, kRescanTile, kSettingsTile, kSpecials };
 
+		const std::string kOne = "1";
+
 		std::string HexId(uint32_t a_id)
 		{
 			char buf[16];
@@ -749,18 +751,15 @@ namespace Reader
 			r.kind = audio ? ListRow::kAudio : ListRow::kData;
 			r.title = name;
 			r.target = "gb:" + id;
+			std::string seenAt;
+			r.seen = m_host.StoreGet("r:" + id, seenAt);
 			if (playing) r.badge = T("läuft", "playing"), r.badgeStyle = 2;
-			else if (fresh) r.badge = T("NEU", "NEW"), r.badgeStyle = 1;
-			// where it comes from: the game, a DLC or a mod
-			GameBookSource src;
-			std::string    from = audio ? T("Audiolog", "Audio log") : T("Datenlog", "Data log");
-			if (m_host.GameBook(id, src) && !src.plugin.empty()) {
-				auto stem = src.plugin.substr(0, src.plugin.find_last_of('.'));
-				from += "  \xC2\xB7  " + stem;
-			}
-			if (playing) from += "  \xC2\xB7  " + T("läuft", "playing");
-			else if (fresh) from += "  \xC2\xB7  " + T("neu", "new");
-			r.sub = from;
+			else if (fresh && !r.seen) r.badge = T("NEU", "NEW"), r.badgeStyle = 1;
+			std::string what = audio ? T("Audiolog", "Audio log") : T("Datenlog", "Data log");
+			if (playing) what += "  \xC2\xB7  " + T("läuft", "playing");
+			else if (r.seen) what += "  \xC2\xB7  " + (audio ? T("angehört", "listened to") : T("gelesen", "read"));
+			else if (fresh) what += "  \xC2\xB7  " + T("neu", "new");
+			r.sub = what;
 			rows.push_back(std::move(r));
 		}
 		action(T("Sortieren: ", "Sort: ") + (m_settings.gameSort == 0 ? T("Neueste", "Newest") : T("Name", "Name")), T("Enter wechselt die Sortierung", "Enter changes the order"),
@@ -862,7 +861,7 @@ namespace Reader
 		m_settings.cat = to;
 		SaveSettings();
 		if (to == 0) {
-			m_tabFocus = Tiles();  // in the grid Left / Right move between books: the tabs keep the keys until Down
+			m_tabFocus = false;  // back on the book that was chosen before
 			Go(View::kLibrary, "");
 			return;
 		}
@@ -951,7 +950,14 @@ namespace Reader
 		}
 		switch (a_key) {
 		case kLeft: m_tileSel = std::max(0, m_tileSel - 1); break;
-		case kRight: m_tileSel = std::min(n - 1, m_tileSel + 1); break;
+		case kRight:
+			// at the right edge (or the last tile): on to the next category, from any row
+			if (m_tileSel % cols == cols - 1 || m_tileSel == n - 1) {
+				SwitchCategory(1);
+				return 1;
+			}
+			m_tileSel = m_tileSel + 1;
+			break;
 		case kUp:
 			if (m_tileSel >= cols) {
 				m_tileSel -= cols;
@@ -1396,6 +1402,7 @@ namespace Reader
 	{
 		m_bookEntryKey.clear();
 		m_readBack = View::kGame;
+		m_host.StoreSet("r:" + a_id, &kOne);
 		if (m_settings.cat == 2) {
 			m_settings.cat = 1;
 			m_listKey[1] = "gb:" + a_id;
@@ -1455,6 +1462,7 @@ namespace Reader
 			m_audioStatus.clear();
 		}
 		m_audioIds.insert(a_id);
+		m_host.StoreSet("r:" + a_id, &kOne);
 		m_settings.cat = 2;
 		m_listKey[2] = "gb:" + a_id;
 		if (!m_audio.scene) m_audioStatus = T("Zu diesem Audio-Log fehlt die Szene im Spiel.", "The game scene of this audio log is unknown.");
@@ -1569,7 +1577,10 @@ namespace Reader
 		}
 		// books no longer carried are forgotten (picked up again later, they count as new)
 		for (const auto& [id, t] : m_gameTimes)
-			if (!times.count(id)) m_host.StoreSet("i:" + id, nullptr);
+			if (!times.count(id)) {
+				m_host.StoreSet("i:" + id, nullptr);
+				m_host.StoreSet("r:" + id, nullptr);
+			}
 		m_gameTimes = std::move(times);
 		const auto s = Num(static_cast<long long>(now));
 		m_host.StoreSet("gv", &s);

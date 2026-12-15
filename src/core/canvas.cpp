@@ -641,6 +641,25 @@ namespace Reader
 			x += glyphW + int(u * 0.025f);
 			// the badge on the right
 			int right = W - L.pad - int(u * 0.01f);
+			if (r.seen && r.badge.empty()) {
+				// an eye: two arcs and the pupil
+				const float ew = float(gs) * 1.15f, eh = float(gs) * 0.62f;
+				const int   ex = right - int(ew / 2);
+				const Rgb   ec = sel ? kDim : kLine;
+				const float th = std::max(1.2f, float(gs) * 0.09f);
+				for (int px = int(-ew / 2) - 1; px <= int(ew / 2) + 1; ++px)
+					for (int py = int(-eh / 2) - 2; py <= int(eh / 2) + 2; ++py) {
+						// the outline: |y| = (eh/2) * (1 - (2x/ew)^2), drawn as a band of width th
+						const float fx = 2.0f * float(px) / ew;
+						if (std::fabs(fx) > 1.05f) continue;
+						const float edge = eh / 2.0f * std::max(0.0f, 1.0f - fx * fx);
+						const float d = std::fabs(std::fabs(float(py)) - edge);
+						const float cover = std::clamp(th / 2.0f - d + 0.5f, 0.0f, 1.0f);
+						if (cover > 0.0f) c.Fill(ex + px, cy + py, 1, 1, ec, cover);
+					}
+				c.FillCircle(ex, cy, eh * 0.28f, ec);
+				right -= int(ew) + int(u * 0.03f);
+			}
 			if (!r.badge.empty()) {
 				const float bf = tf * 0.72f;
 				const int   bw = c.TextWidth(r.badge, bf);
@@ -655,7 +674,7 @@ namespace Reader
 					right -= pw + int(u * 0.03f);
 				}
 			}
-			const Rgb col = r.kind == ListRow::kAction ? (sel ? kInk : kDim) : kInk;
+			const Rgb col = r.kind == ListRow::kAction ? (sel ? kInk : kDim) : r.seen && !sel ? kDim : kInk;
 			c.Text(x, cy - int(tf * 0.62f), c.Fit(r.title, tf, std::max(10, right - x)), tf, col);
 		}
 		c.NoClip();
