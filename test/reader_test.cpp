@@ -175,6 +175,14 @@ namespace
 	}
 
 	Event Link(const std::string& to) { return { kLink, to, 0, 0, "" }; }
+
+	// the target of the first row of a list category whose title holds a_part ("" none)
+	std::string RowTo(const App& a_app, int a_cat, const std::string& a_part)
+	{
+		for (const auto& r : a_app.ListRows(a_cat))
+			if (r.title.find(a_part) != std::string::npos) return r.target;
+		return "";
+	}
 	Event Key(int k) { return { kKey, "", k, 0, "" }; }
 
 	// ---- the game's files, built for the tests ----
@@ -579,15 +587,38 @@ namespace
 		SavePng(host.images["grid"], "tiles_1.png");
 		CHECK(app.OnEvent(Key(kRight)) == 1 && app.TileSelection() == 1);
 		CHECK(app.OnEvent(Key(kDown)) == 1 && app.TileSelection() == 4);
-		CHECK(app.OnEvent(Key(kDown)) == 1 && app.TileSelection() == 7);  // the last tile (4 books + 4 specials)
-		CHECK(app.OnEvent(Key(kDown)) == 1 && app.TileSelection() == 7);
+		CHECK(app.OnEvent(Key(kDown)) == 1 && app.TileSelection() == 6);  // the last tile (4 books + 3 specials)
+		CHECK(app.OnEvent(Key(kDown)) == 1 && app.TileSelection() == 6);
 		CHECK(app.OnEvent(Key(kBack)) == 0);  // Back: the phone leaves the app
 		host.Drain();
 		SavePng(host.images["grid"], "tiles_2.png");
 		app.OnEvent(Key(kUp));
 		app.OnEvent(Key(kUp));
 		app.OnEvent(Key(kLeft));
-		CHECK(app.TileSelection() == 0);
+		CHECK(app.TileSelection() == 0 && !app.TabFocus());
+		// up from the first row: the category tabs; Right there goes to the data logs (a list), Left back
+		CHECK(app.OnEvent(Key(kUp)) == 1 && app.TabFocus());
+		host.Drain();
+		SavePng(host.images["grid"], "tiles_tabs.png");
+		CHECK(app.OnEvent(Key(kRight)) == 1 && app.CurrentView() == App::View::kGame && app.Category() == 1 && host.json.value("canvas", "") == "mem:list");
+		CHECK(!host.fetches.empty() && host.fetches.back().first == "inventory:BOOK");
+		CHECK(app.OnEvent(Key(kRight)) == 1 && app.Category() == 2);
+		CHECK(app.OnEvent(Key(kRight)) == 1 && app.Category() == 2);  // the last one: stays
+		app.OnEvent(Key(kLeft));
+		CHECK(app.OnEvent(Key(kLeft)) == 1 && app.CurrentView() == App::View::kLibrary && app.Category() == 0 && app.TabFocus());
+		CHECK(host.store["settings"].find("cat=0") != std::string::npos);
+		CHECK(app.OnEvent(Key(kDown)) == 1 && !app.TabFocus() && app.TileSelection() == 0);
+		// the cursor comes back to the same book, even when reading it moves it in the order
+		app.OnEvent(Key(kRight));
+		app.OnEvent(Key(kRight));
+		const auto picked = app.Library()[2].key;
+		CHECK(app.OnEvent(Key(kEnter)) == 1 && app.CurrentView() == App::View::kInfo);
+		app.OnEvent(Link("read"));
+		host.Drain();
+		app.OnEvent(Link("lib"));
+		host.Drain();
+		CHECK(app.Library()[std::size_t(app.TileSelection())].key == picked);
+		while (app.TileSelection() > 0) app.OnEvent(Key(kLeft));
 		CHECK(app.OnEvent(Key(kEnter)) == 1 && app.CurrentView() == App::View::kInfo);
 		app.OnEvent(Link("lib"));
 		CHECK(host.json.value("canvas", "") == "mem:grid");
@@ -602,14 +633,15 @@ namespace
 		app.OnEvent({ kOpen, "", 0, 0, "" });
 		host.Drain();
 		// the settings tile, then the list view for the rest
-		for (int i = 0; i < 7; ++i) app.OnEvent(Key(kRight));
+		for (int i = 0; i < 6; ++i) app.OnEvent(Key(kRight));
 		app.OnEvent(Key(kEnter));
 		CHECK(app.CurrentView() == App::View::kSettings && host.LinkTo("x").empty());
 		app.OnEvent(Link("view:1"));
 		CHECK(host.store["settings"].find("view=1") != std::string::npos);
 		app.OnEvent(Link("lib"));
 		host.Drain();
-		CHECK(host.Has("link", "Ankunft & Abschied"));
+		CHECK(host.json.value("canvas", "") == "mem:list" && StartsWith(RowTo(app, 0, "Ankunft & Abschied"), "book:"));
+		SavePng(host.images["list"], "list_books.png");
 
 		// the SolNet site
 		const auto site = nlohmann::json::parse(ReadFile(PathFromUtf8(solnet)).value_or(""), nullptr, false);
@@ -676,12 +708,12 @@ namespace
 		app.OnEvent(Link("lib"));
 		CHECK(app.CurrentView() == App::View::kLibrary);
 		CHECK(app.Library().front().key == key);
-		CHECK(host.Has("link", "Ankunft"));
+		CHECK(RowTo(app, 0, "Ankunft") == "book:" + key);
 
 		// English
 		host.german = false;
 		app.OnEvent({ kLanguage, "", 0, 2, "" });
-		CHECK(host.Has("link", "Settings"));
+		CHECK(RowTo(app, 0, "Settings") == "settings");
 		host.german = true;
 
 		// sort by author
@@ -691,7 +723,7 @@ namespace
 		app.OnEvent(Link("sort:3"));
 		CHECK(app.CurrentSettings().sort == 3 && app.Library().front().added > 0 && host.store.count("a:" + app.Library().front().key));
 		for (std::size_t i = 1; i < app.Library().size(); ++i) CHECK(app.Library()[i - 1].added >= app.Library()[i].added);
-		CHECK(host.page.find("Neueste") != std::string::npos);
+		CHECK(RowTo(app, 0, "Sortieren: Neueste") == "sortnext");
 		app.OnEvent(Link("sort:2"));
 
 		// a deep link from SolNet, and a second app start keeps the progress
@@ -735,14 +767,14 @@ namespace
 		app2.OnEvent({ kFetch, "inv", 0, 1, "[]" });
 		CHECK(host2.fetches.back().first == "inventory" && host2.fetches.back().second == "invall");
 		app2.OnEvent({ kFetch, "invall", 0, 1, R"([{"id":"00000ABC","name":"Med Pack","type":"ALCH"},{"id":"0002B2B2","name":"Slate","type":"BOOK"}])" });
-		CHECK(host2.LinkTo("Slate") == "gb:0002B2B2" && host2.LinkTo("Med Pack").empty());
+		CHECK(RowTo(app2, 1, "Slate") == "gb:0002B2B2" && RowTo(app2, 1, "Med Pack").empty());
 		// a book the phone calls OTHR: the reader's own check finds it and reads its text from the game's files
 		host2.dataDir = Utf8(WriteGameFiles());
 		host2.books["0002956C"] = { "Starfield.esm", 0x1234 };
 		app2.OnEvent({ kFetch, "inv", 0, 1, "[]" });
 		app2.OnEvent({ kFetch, "invall", 0, 1,
 			R"([{"id":"0002956C","name":"Frankenstein","type":"OTHR"},{"id":"0002956C","name":"Frankenstein","type":"OTHR"},{"id":"00303C25","name":"Survey Data","type":"OTHR"}])" });
-		CHECK(host2.LinkTo("Frankenstein") == "gb:0002956C" && host2.LinkTo("Survey").empty());
+		CHECK(RowTo(app2, 1, "Frankenstein") == "gb:0002956C" && RowTo(app2, 1, "Survey").empty());
 		const auto fetches = host2.fetches.size();
 		app2.OnEvent(Link("gb:0002956C"));
 		CHECK(host2.fetches.size() == fetches);  // not asked of the phone
@@ -752,13 +784,18 @@ namespace
 		app2.OnEvent(Link("gamerefresh"));
 		CHECK(host2.fetches.back().first == "inventory:BOOK");
 		app2.OnEvent({ kFetch, "inv", 0, 1, R"([{"id":"0001A2B3","name":"Constellation Handbook","count":1}])" });
-		CHECK(host2.LinkTo("Constellation") == "gb:0001A2B3");
+		CHECK(RowTo(app2, 1, "Constellation") == "gb:0001A2B3");
 		app2.OnEvent(Link("gb:0001A2B3"));
 		CHECK(host2.fetches.back().first == "book:0001A2B3");
 		app2.OnEvent({ kFetch, "gb:0001A2B3", 0, 1, R"({"id":"0001A2B3","name":"Constellation Handbook","pages":["First page.\nSecond line.","Page two."]})" });
 		CHECK(app2.CurrentView() == App::View::kRead && host2.Has("p", "Second line.") && host2.json["back"] == "game");
 		app2.OnEvent(Link("game"));
-		CHECK(app2.CurrentView() == App::View::kGame);
+		CHECK(app2.CurrentView() == App::View::kGame && app2.Category() == 1);
+		// back on the row it was opened from; Up / Down move, Enter opens, Back leaves the app
+		CHECK(app2.ListRows(1)[std::size_t(app2.ListSelection())].target == "gb:0001A2B3");
+		CHECK(app2.OnEvent(Key(kDown)) == 1 && app2.ListRows(1)[std::size_t(app2.ListSelection())].target == "gsortnext");
+		CHECK(app2.OnEvent(Key(kUp)) == 1 && app2.ListRows(1)[std::size_t(app2.ListSelection())].target == "gb:0001A2B3");
+		CHECK(app2.OnEvent(Key(kBack)) == 0);
 
 		// newest first: on the first look in inventory order (later = newer), then what came in since on top, marked
 		CHECK(std::find(host2.topics.begin(), host2.topics.end(), "item_added") != host2.topics.end());
@@ -770,8 +807,8 @@ namespace
 		app2.OnEvent({ kFetch, "invall", 0, 1, R"([{"id":"00000B01","name":"Alpha","type":"OTHR"},{"id":"00000B02","name":"Beta","type":"OTHR"}])" });
 		auto order = [&]() {
 			std::vector<std::string> names;
-			for (const auto& b : host2.json["blocks"])
-				if (b.contains("to") && b["to"].is_string() && StartsWith(b["to"].get<std::string>(), "gb:")) names.push_back(b["link"]);
+			for (const auto& r : app2.ListRows(1))
+				if (StartsWith(r.target, "gb:")) names.push_back(r.title);
 			return names;
 		};
 		CHECK(order() == std::vector<std::string>({ "Beta", "Alpha" }));
@@ -782,7 +819,13 @@ namespace
 		app2.OnEvent({ kFetch, "invall", 0, 1,
 			R"([{"id":"00000B01","name":"Alpha","type":"OTHR"},{"id":"00000B03","name":"Gamma","type":"OTHR"},{"id":"00000B02","name":"Beta","type":"OTHR"}])" });
 		CHECK(order() == std::vector<std::string>({ "Gamma", "Beta", "Alpha" }));
-		CHECK(host2.page.find("\"neu\"") != std::string::npos);
+		{
+			bool fresh = false;
+			for (const auto& r : app2.ListRows(1)) fresh = fresh || (r.title == "Gamma" && r.badge == "NEU");
+			CHECK(fresh);
+		}
+		host2.Drain();
+		SavePng(host2.images["list"], "list_data.png");
 		app2.OnEvent(Link("gsort:1"));
 		CHECK(order() == std::vector<std::string>({ "Alpha", "Beta", "Gamma" }) && app2.CurrentSettings().gameSort == 1);
 		app2.OnEvent(Link("gsort:0"));
@@ -790,7 +833,7 @@ namespace
 		host2.books["00000088"] = { "Starfield.esm", 0 };
 		app2.OnEvent({ kFetch, "inv", 0, 1, R"([{"id":"00000088","name":"Mining Monthly","type":"OTHR"},{"id":"00000B01","name":"Alpha","type":"OTHR"}])" });
 		host2.Drain();
-		CHECK(!host2.Has("link", "Mining Monthly") && host2.Has("link", "Alpha"));
+		CHECK(RowTo(app2, 1, "Mining Monthly").empty() && !RowTo(app2, 1, "Alpha").empty());
 		// picked up: opened by default, at once (phone in hand) or when the reader opens next; or just a message
 		CHECK(app2.CurrentSettings().pickup == 2);
 		CHECK(!host2.actions.empty() && std::get<0>(host2.actions.back()) == "open_app" && std::get<1>(host2.actions.back()).find("00000B03") != std::string::npos);
@@ -826,7 +869,7 @@ namespace
 		app2.OnEvent({ kFetch, "inv", 0, 1, R"([{"id":"003A0001","name":"Vale's Log","type":"OTHR"},{"id":"0002956C","name":"Frankenstein","type":"OTHR"}])" });
 		host2.Drain();
 		CHECK(app2.IsAudioId("003A0001") && !app2.IsAudioId("0002956C"));
-		CHECK(host2.Has("link", "Vale") && host2.page.find("Audio-Log") != std::string::npos);
+		CHECK(RowTo(app2, 2, "Vale") == "gb:003A0001" && RowTo(app2, 1, "Vale").empty());
 		app2.OnEvent(Link("gb:003A0001"));
 		host2.Drain();
 		CHECK(app2.CurrentView() == App::View::kAudio && host2.Id() == "audio" && host2.images.count("audio"));
@@ -873,7 +916,14 @@ namespace
 		// it plays on when the player leaves, and ends by itself after the estimated length
 		app2.OnEvent(Key(kEnter));
 		app2.OnEvent(Key(kBack));
-		CHECK(app2.CurrentView() == App::View::kGame && app2.AudioPlaying() && host2.page.find("läuft") != std::string::npos);
+		CHECK(app2.CurrentView() == App::View::kGame && app2.AudioPlaying() && app2.Category() == 2);
+		{
+			bool playing = false;
+			for (const auto& r : app2.ListRows(2)) playing = playing || (r.title.find("Vale") != std::string::npos && r.badge == "läuft");
+			CHECK(playing);
+		}
+		host2.Drain();
+		SavePng(host2.images["list"], "list_audio.png");
 		app2.OnEvent(Link("gb:003A0001"));
 		host2.Drain();
 		CHECK(app2.CurrentView() == App::View::kAudio && app2.AudioPlaying());

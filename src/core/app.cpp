@@ -25,7 +25,7 @@ namespace Reader
 		constexpr int         kTileW = 240, kTileH = 360;  // covers in the tile view (shown about 210 x 315)
 
 		// the special tiles after the books
-		enum Special { kSortTile, kGameTile, kRescanTile, kSettingsTile, kSpecials };
+		enum Special { kSortTile, kRescanTile, kSettingsTile, kSpecials };
 
 		std::string HexId(uint32_t a_id)
 		{
@@ -80,7 +80,7 @@ namespace Reader
 	std::string Settings::Save() const
 	{
 		return "size=" + Num(size) + ";lang=" + Num(language) + ";sort=" + Num(sort) + ";view=" + Num(view) + ";widget=" + (widget ? "1" : "0") +
-		       ";solnet=" + (solnet ? "1" : "0") + ";gsort=" + Num(gameSort) + ";pick=" + Num(pickup) + ";aview=" + Num(audioStyle);
+		       ";solnet=" + (solnet ? "1" : "0") + ";gsort=" + Num(gameSort) + ";pick=" + Num(pickup) + ";aview=" + Num(audioStyle) + ";cat=" + Num(cat);
 	}
 
 	void Settings::Load(const std::string& a_text)
@@ -98,6 +98,7 @@ namespace Reader
 			else if (k == "solnet") solnet = v != 0;
 			else if (k == "gsort") gameSort = std::clamp(v, 0, 1);
 			else if (k == "pick") pickup = std::clamp(v, 0, 2);  // "pickup" (up to 0.3.8, a message first) is left behind on purpose
+			else if (k == "cat") cat = std::clamp(v, 0, 2);
 			else if (k == "aview") audioStyle = std::clamp(v, 0, 2);  // "astyle" (0.3.7, bars first) is left behind on purpose
 		}
 	}
@@ -146,6 +147,7 @@ namespace Reader
 	{
 		std::string s;
 		if (m_host.StoreGet("settings", s)) m_settings.Load(s);
+		if (m_settings.cat > 0) m_view = View::kGame;  // opens where the player was last (asked for when the phone opens)
 		m_host.Subscribe("item_added");  // to know when a book or note comes into the inventory
 		Show();
 		Scan();
@@ -334,6 +336,7 @@ namespace Reader
 
 	void App::ShowInfo(const std::string& a_key, const char* a_anim)
 	{
+		m_settings.cat = 0;
 		LibraryEntry* e = Entry(a_key);
 		if (!e) return;
 		m_selKey = a_key;
@@ -356,6 +359,7 @@ namespace Reader
 
 	void App::OpenBook(const std::string& a_key, View a_then, int a_para)
 	{
+		m_settings.cat = 0;
 		LibraryEntry* e = Entry(a_key);
 		if (!e) return;
 		if (m_book && m_bookEntryKey == a_key) {
@@ -517,15 +521,19 @@ namespace Reader
 				RedrawTiles();
 				return;
 			}
-			page = LibraryPage();
-			break;
+			m_host.SetPage(std::string("{ \"id\": \"list\", \"canvas\": \"mem:list\", \"blocks\": [] }"));
+			RedrawList();
+			return;
 		case View::kInfo: page = InfoPage(); break;
 		case View::kToc: page = TocPage(); break;
 		case View::kRead: page = ReadPage(); break;
 		case View::kMenu: page = MenuPage(); break;
 		case View::kMarks: page = MarksPage(); break;
 		case View::kSettings: page = SettingsPage(); break;
-		case View::kGame: page = GamePage(); break;
+		case View::kGame:
+			m_host.SetPage(std::string("{ \"id\": \"list\", \"canvas\": \"mem:list\", \"blocks\": [] }"));
+			RedrawList();
+			return;
 		case View::kAudio:
 			m_host.SetPage(std::string("{ \"id\": \"audio\", \"canvas\": \"mem:audio\", \"blocks\": [] }"));
 			m_host.SetTimer("audio", m_audioPlaying ? 100 : 0);
@@ -540,43 +548,6 @@ namespace Reader
 			if (at != std::string::npos) page.insert(at, ", \"anim\": " + Json(a_anim));
 		}
 		m_host.SetPage(page);
-	}
-
-	std::string App::LibraryPage() const
-	{
-		std::vector<std::string> b;
-		const LibraryEntry*      last = nullptr;
-		for (const auto& e : m_lib)
-			if (e.lastRead > 0 && e.fraction < 0.995 && (!last || e.lastRead > last->lastRead)) last = &e;
-		if (last) {
-			b.push_back(Link(T("Weiterlesen: ", "Continue: ") + Shorten(last->meta.title, 48), "continue:" + last->key,
-				(last->meta.author.empty() ? std::string() : Shorten(last->meta.author, 30) + " \xC2\xB7 ") + Percent(last->fraction),
-				", \"thumb\": " + Json("mem:t" + last->key)));
-		}
-		if (m_lib.size() > 1) {
-			b.push_back("{ \"choice\": [" + Json(T("Zuletzt", "Recent")) + ", " + Json(T("Titel", "Title")) + ", " + Json(T("Autor", "Author")) + ", " +
-						Json(T("Neueste", "Newest")) + "], \"to\": \"sort:{i}\", \"selected\": " + Num(m_settings.sort) + ", \"tabs\": true }");
-		}
-		for (const auto& e : m_lib) {
-			std::string sub = e.meta.author.empty() ? e.meta.format : Shorten(e.meta.author, 34);
-			sub += " \xC2\xB7 ";
-			sub += e.lastRead == 0 ? T("neu", "new") : e.fraction >= 0.995 ? T("gelesen", "finished") : Percent(e.fraction);
-			b.push_back(Link(Shorten(e.meta.title, 60), "book:" + e.key, sub, ", \"thumb\": " + Json("mem:t" + e.key)));
-		}
-		if (m_lib.empty()) {
-			b.push_back(Block("p", m_scanning ? T("Die Bibliothek wird eingelesen …", "Reading the library …")
-			                                  : T("Noch keine Bücher. Lege EPUB- oder TXT-Dateien in diesen Ordner und lies die Bibliothek neu ein:",
-													"No books yet. Put EPUB or TXT files into this folder, then read the library again:")));
-			b.push_back(Block("note", "Data\\SFSE\\Plugins\\StarPhoneReader\\books"));
-		}
-		b.push_back("{ \"hr\": true }");
-		b.push_back(Link(T("Bücher aus dem Inventar", "Books you carry"), "game", T("Bücher und Notizen aus dem Spiel", "Books and notes from the game"), ", \"icon\": \"E82D\""));
-		b.push_back("{ \"choice\": [" + Json(T("Nichts", "Nothing")) + ", " + Json(T("Nachricht", "Message")) + ", " + Json(T("Öffnen", "Open")) +
-					"], \"to\": \"pickup:{i}\", \"selected\": " + Num(m_settings.pickup) + ", \"label\": " +
-					Json(T("Buch, Notiz oder Audio-Log aufgesammelt", "Book, note or audio log picked up")) + " }");
-		b.push_back(Link(T("Bibliothek neu einlesen", "Read the library again"), "rescan", "", ", \"icon\": \"E72C\""));
-		b.push_back(Link(T("Einstellungen", "Settings"), "settings", "", ", \"icon\": \"E713\""));
-		return Page("lib", "eBooks", "", "", b);
 	}
 
 	std::string App::InfoPage() const
@@ -711,44 +682,196 @@ namespace Reader
 			", \"icon\": \"E72C\""));
 		b.push_back(Block("note", T("Bücher-Ordner: ", "Books folder: ") + std::string("Data\\SFSE\\Plugins\\StarPhoneReader\\books")));
 		b.push_back(Block("note", std::string("StarPhone Reader ") + kVersion));
-		return Page("settings", T("Einstellungen", "Settings"), m_settingsFromSystem ? "" : "lib", "", b);
-	}
-
-	std::string App::GamePage() const
-	{
-		std::vector<std::string> b;
-		if (m_gameState <= 1) b.push_back(Block("p", T("Suche Bücher im Inventar …", "Looking for books in your inventory …")));
-		else if (m_gameState == 3) b.push_back(Block("p", T("Das Inventar konnte nicht gelesen werden: ", "The inventory could not be read: ") + m_gameError));
-		else if (m_gameBooks.empty())
-			b.push_back(Block("p", T("Du trägst gerade keine Bücher oder Notizen bei dir.", "You carry no books or notes right now.")));
-		if (m_gameBooks.size() > 1)
-			b.push_back("{ \"choice\": [" + Json(T("Neueste", "Newest")) + ", " + Json(T("Name", "Name")) + "], \"to\": \"gsort:{i}\", \"selected\": " +
-						Num(m_settings.gameSort) + ", \"tabs\": true }");
-		for (const auto& [id, name] : m_gameBooks) {
-			const bool fresh = m_gameNew.count(id) != 0;
-			if (IsAudioId(id))
-				b.push_back(Link(Shorten(name, 60), "gb:" + id,
-					(m_audioPlaying && id == m_audioId ? T("Audio-Log \xC2\xB7 läuft", "Audio log \xC2\xB7 playing") : T("Audio-Log", "Audio log")) +
-						(fresh ? T(" \xC2\xB7 neu", " \xC2\xB7 new") : ""),
-					", \"icon\": \"E8D6\""));
-			else
-				b.push_back(Link(Shorten(name, 60), "gb:" + id, fresh ? T("neu", "new") : "", ", \"icon\": \"E82D\""));
-		}
-		if (m_gameState >= 2) b.push_back(Link(T("Erneut suchen", "Look again"), "gamerefresh", "", ", \"icon\": \"E72C\""));
-		b.push_back(Block("note", T("Bücher aus Mods ohne Textdateien (.strings) kann das Handy nicht lesen.", "Books of mods without string files cannot be read.")));
-		return Page("game", T("Bücher aus dem Inventar", "Books you carry"), "lib", "", b);
+		return Page("settings", T("Einstellungen", "Settings"), m_settingsFromSystem ? "" : m_settings.cat > 0 ? "game" : "lib", "", b);
 	}
 
 	std::string App::LoadingPage() const
 	{
-		return Page("loading", "eBooks", "lib", "",
+		return Page("loading", "eBooks", m_settings.cat > 0 ? "game" : "lib", "",
 			{ Block("h", m_loadingTitle.empty() ? T("Einen Moment …", "One moment …") : Shorten(m_loadingTitle, 60)),
 				Block("p", T("Wird geöffnet …", "Opening …")) });
 	}
 
 	std::string App::MessagePage() const
 	{
-		return Page("message", "eBooks", "lib", "", { Block("p", m_message), Link(T("Zur Bibliothek", "Library"), "lib") });
+		const std::string home = m_settings.cat > 0 ? "game" : "lib";
+		return Page("message", "eBooks", home, "", { Block("p", m_message), Link(T("Zurück zur Liste", "Back to the list"), home) });
+	}
+
+	// ---- categories and the compact list ----
+
+	std::vector<std::string> App::TabNames() const { return { "eBooks", T("Datenlogs", "Data logs"), T("Audiologs", "Audio logs") }; }
+
+	std::string App::TileKeyOf(int a_index) const
+	{
+		if (a_index >= 0 && a_index < int(m_lib.size())) return "book:" + m_lib[std::size_t(a_index)].key;
+		return "#" + Num(static_cast<long long>(a_index - int(m_lib.size())));
+	}
+
+	std::vector<ListRow> App::ListRows(int a_cat) const
+	{
+		std::vector<ListRow> rows;
+		auto                 action = [&](std::string a_title, std::string a_sub, uint32_t a_icon, std::string a_target) {
+            ListRow r;
+            r.kind = ListRow::kAction;
+            r.title = std::move(a_title);
+            r.sub = std::move(a_sub);
+            r.icon = a_icon;
+            r.target = std::move(a_target);
+            rows.push_back(std::move(r));
+		};
+		if (a_cat == 0) {
+			for (const auto& e : m_lib) {
+				ListRow r;
+				r.kind = ListRow::kBook;
+				r.title = e.meta.title;
+				r.cover = e.tile;
+				const std::string status = e.lastRead == 0 ? T("neu", "new") : e.fraction >= 0.995 ? T("gelesen", "finished") : Percent(e.fraction);
+				r.badge = status;
+				r.sub = (e.meta.author.empty() ? e.meta.format : e.meta.author) + "  \xC2\xB7  " + status;
+				r.target = "book:" + e.key;
+				rows.push_back(std::move(r));
+			}
+			const char* sorts[4][2] = { { "Zuletzt gelesen", "Recently read" }, { "Titel", "Title" }, { "Autor", "Author" }, { "Neueste", "Newest" } };
+			action(T("Sortieren: ", "Sort: ") + T(sorts[m_settings.sort][0], sorts[m_settings.sort][1]), T("Enter wechselt die Sortierung", "Enter changes the order"), 0xE8CB,
+				"sortnext");
+			action(T("Neu einlesen", "Read again"), T("Ordner: Data\\SFSE\\Plugins\\StarPhoneReader\\books", "Folder: Data\\SFSE\\Plugins\\StarPhoneReader\\books"), 0xE72C,
+				"rescan");
+			action(T("Einstellungen", "Settings"), T("Ansicht, Schriftgröße, Sprache", "View, text size, language"), 0xE713, "settings");
+			return rows;
+		}
+		const bool audio = a_cat == 2;
+		for (const auto& [id, name] : m_gameBooks) {
+			if (IsAudioId(id) != audio) continue;
+			const bool fresh = m_gameNew.count(id) != 0;
+			const bool playing = audio && m_audioPlaying && id == m_audioId;
+			ListRow    r;
+			r.kind = audio ? ListRow::kAudio : ListRow::kData;
+			r.title = name;
+			r.target = "gb:" + id;
+			if (playing) r.badge = T("läuft", "playing"), r.badgeStyle = 2;
+			else if (fresh) r.badge = T("NEU", "NEW"), r.badgeStyle = 1;
+			// where it comes from: the game, a DLC or a mod
+			GameBookSource src;
+			std::string    from = audio ? T("Audiolog", "Audio log") : T("Datenlog", "Data log");
+			if (m_host.GameBook(id, src) && !src.plugin.empty()) {
+				auto stem = src.plugin.substr(0, src.plugin.find_last_of('.'));
+				from += "  \xC2\xB7  " + stem;
+			}
+			if (playing) from += "  \xC2\xB7  " + T("läuft", "playing");
+			else if (fresh) from += "  \xC2\xB7  " + T("neu", "new");
+			r.sub = from;
+			rows.push_back(std::move(r));
+		}
+		action(T("Sortieren: ", "Sort: ") + (m_settings.gameSort == 0 ? T("Neueste", "Newest") : T("Name", "Name")), T("Enter wechselt die Sortierung", "Enter changes the order"),
+			0xE8CB, "gsortnext");
+		action(T("Erneut suchen", "Look again"), T("Das Inventar neu lesen", "Read the inventory again"), 0xE72C, "gamerefresh");
+		action(T("Einstellungen", "Settings"), T("Anzeige der Audiologs, Aufsammeln", "Audio log display, picking up"), 0xE713, "settings");
+		return rows;
+	}
+
+	void App::RedrawList()
+	{
+		const int  cat = m_view == View::kLibrary ? 0 : std::clamp(m_settings.cat, 1, 2);
+		const auto ci = std::size_t(cat);
+		ListView   v;
+		v.tabs = TabNames();
+		v.tab = cat;
+		v.rows = ListRows(cat);
+		if (cat == 0) {
+			if (m_lib.empty())
+				v.emptyText = m_scanning ? T("Die Bibliothek wird eingelesen …", "Reading the library …")
+				                         : T("Noch keine Bücher. Lege EPUB- oder TXT-Dateien in den Ordner Data\\SFSE\\Plugins\\StarPhoneReader\\books.",
+											   "No books yet. Put EPUB or TXT files into the folder Data\\SFSE\\Plugins\\StarPhoneReader\\books.");
+		} else if (m_gameState <= 1) {
+			v.emptyText = T("Suche im Inventar …", "Looking in your inventory …");
+		} else if (m_gameState == 3) {
+			v.emptyText = T("Das Inventar konnte nicht gelesen werden: ", "The inventory could not be read: ") + m_gameError;
+		} else {
+			v.emptyText = cat == 1 ? T("Du trägst gerade keine Bücher, Notizen oder Datenlogs bei dir.", "You carry no books, notes or data logs right now.")
+			                       : T("Du trägst gerade keine Audiologs bei dir.", "You carry no audio logs right now.");
+		}
+		// the same row as before, wherever it went; while the inventory is still read, the row it had is kept
+		const int n = int(v.rows.size());
+		bool      found = false, anyItem = false;
+		for (int i = 0; i < n; ++i) {
+			anyItem = anyItem || v.rows[std::size_t(i)].kind != ListRow::kAction;
+			if (!found && !m_listKey[ci].empty() && v.rows[std::size_t(i)].target == m_listKey[ci]) m_listSel[ci] = i, found = true;
+		}
+		m_listSel[ci] = std::clamp(m_listSel[ci], 0, std::max(0, n - 1));
+		const bool waiting = cat > 0 && m_gameState <= 1 && !anyItem;
+		if (!found && !waiting && n > 0) m_listKey[ci] = v.rows[std::size_t(m_listSel[ci])].target;
+		m_host.CanvasSize(m_canvasW, m_canvasH);
+		m_canvasW = std::clamp(m_canvasW, 64, 2048);
+		m_canvasH = std::clamp(m_canvasH, 64, 2048);
+		const ListLayout L = LayoutList(m_canvasW, m_canvasH);
+		m_listTop[ci] = ScrollList(L, n, m_listSel[ci], m_listTop[ci]);
+		v.sel = m_listSel[ci];
+		v.top = m_listTop[ci];
+		v.prompts = { { "\xE2\x86\x91\xE2\x86\x93", T("Wählen", "Choose") }, { "\xE2\x86\x90\xE2\x86\x92", T("Kategorie", "Category") },
+			{ "Enter", T("Öffnen", "Open") } };
+		const uint32_t gen = ++m_drawGen;
+		const int      w = m_canvasW, h = m_canvasH;
+		m_host.Post([this, v = std::move(v), gen, w, h]() -> std::function<void()> {
+			auto img = std::make_shared<Image>(DrawList(v, w, h));
+			return [this, img, gen]() {
+				if (gen == m_drawGen) m_host.SetImage("list", img.get());
+			};
+		});
+	}
+
+	int App::ListKey(int a_key)
+	{
+		const int  cat = m_view == View::kLibrary ? 0 : std::clamp(m_settings.cat, 1, 2);
+		const auto ci = std::size_t(cat);
+		const auto rows = ListRows(cat);
+		const int  n = int(rows.size());
+		switch (a_key) {
+		case kUp:
+		case kDown: {
+			const int sel = std::clamp(m_listSel[ci] + (a_key == kDown ? 1 : -1), 0, std::max(0, n - 1));
+			if (sel == m_listSel[ci]) return 1;
+			m_listSel[ci] = sel;
+			if (sel < n) m_listKey[ci] = rows[std::size_t(sel)].target;
+			RedrawList();
+			return 1;
+		}
+		case kLeft: SwitchCategory(-1); return 1;
+		case kRight: SwitchCategory(1); return 1;
+		case kEnter: {
+			if (m_listSel[ci] < 0 || m_listSel[ci] >= n) return 1;
+			const auto target = rows[std::size_t(m_listSel[ci])].target;
+			if (target == "sortnext") {
+				OnEvent({ kLink, "sort:" + Num(static_cast<long long>((m_settings.sort + 1) % 4)), 0, 0, "" });
+			} else if (target == "gsortnext") {
+				OnEvent({ kLink, "gsort:" + Num(static_cast<long long>(1 - m_settings.gameSort)), 0, 0, "" });
+			} else {
+				OnEvent({ kLink, target, 0, 0, "" });
+			}
+			return 1;
+		}
+		default: return 0;  // Back: the phone leaves the app
+		}
+	}
+
+	void App::SwitchCategory(int a_delta)
+	{
+		const int from = m_view == View::kLibrary ? 0 : std::clamp(m_settings.cat, 1, 2);
+		const int to = std::clamp(from + a_delta, 0, 2);
+		if (to == from) return;
+		m_settings.cat = to;
+		SaveSettings();
+		if (to == 0) {
+			m_tabFocus = Tiles();  // in the grid Left / Right move between books: the tabs keep the keys until Down
+			Go(View::kLibrary, "");
+			return;
+		}
+		m_tabFocus = false;
+		if (from == 0 || m_gameState == 0 || m_gameState == 3) {
+			m_gameState = 1;
+			m_host.Fetch("inventory:BOOK", "inv");
+		}
+		Go(View::kGame, "");
 	}
 
 	// ---- tiles ----
@@ -759,10 +882,16 @@ namespace Reader
 	{
 		TileView v;
 		v.header = "eBooks";
+		v.tabs = TabNames();
+		v.tab = 0;
+		v.tabFocus = m_tabFocus;
 		v.count = Num(static_cast<long long>(m_lib.size())) + (m_lib.size() == 1 ? T(" Buch", " book") : T(" Bücher", " books"));
 		if (m_scanning && m_lib.empty()) v.count = T("wird eingelesen …", "reading …");
-		v.prompts = { { "\xE2\x86\x90\xE2\x86\x91\xE2\x86\x93\xE2\x86\x92", T("Wählen", "Choose") }, { "Enter", T("Öffnen", "Open") },
-			{ T("Rücktaste", "Backspace"), T("Zurück", "Back") } };
+		if (m_tabFocus)
+			v.prompts = { { "\xE2\x86\x90\xE2\x86\x92", T("Kategorie", "Category") }, { "\xE2\x86\x93", T("Zu den Büchern", "To the books") } };
+		else
+			v.prompts = { { "\xE2\x86\x90\xE2\x86\x91\xE2\x86\x93\xE2\x86\x92", T("Wählen", "Choose") }, { "Enter", T("Öffnen", "Open") },
+				{ T("Rücktaste", "Backspace"), T("Zurück", "Back") } };
 		for (const auto& e : m_lib) {
 			Tile t;
 			t.title = e.meta.title;
@@ -776,7 +905,6 @@ namespace Reader
 		const char* sorts[4][2] = { { "Zuletzt gelesen", "Recently read" }, { "Titel", "Title" }, { "Autor", "Author" }, { "Neueste", "Newest" } };
 		const auto  sortName = T(sorts[m_settings.sort][0], sorts[m_settings.sort][1]);
 		v.tiles.push_back({ T("Sortieren", "Sort"), "", T("Jetzt: ", "Now: ") + sortName + T(" \xC2\xB7 Enter wechselt", " \xC2\xB7 Enter changes it"), 0, false, nullptr, 0xE8CB });
-		v.tiles.push_back({ T("Aus dem Inventar", "Books you carry"), "", T("Bücher und Notizen aus dem Spiel", "Books and notes from the game"), 0, false, nullptr, 0xE82D });
 		v.tiles.push_back({ T("Neu einlesen", "Read again"), "", T("Neue Bücher im Ordner suchen", "Look for new books in the folder"), 0, false, nullptr, 0xE72C });
 		v.tiles.push_back({ T("Einstellungen", "Settings"), "", T("Ansicht, Schriftgröße, Sprache", "View, text size, language"), 0, false, nullptr, 0xE713 });
 		if (m_lib.empty())
@@ -784,7 +912,11 @@ namespace Reader
 		m_host.CanvasSize(m_canvasW, m_canvasH);
 		m_canvasW = std::clamp(m_canvasW, 64, 2048);
 		m_canvasH = std::clamp(m_canvasH, 64, 2048);
+		// the same book (or special tile) as before, wherever the sorting put it
+		for (int i = 0; i < TileCount(); ++i)
+			if (!m_tileKey.empty() && TileKeyOf(i) == m_tileKey) m_tileSel = i;
 		m_tileSel = std::clamp(m_tileSel, 0, TileCount() - 1);
+		if (!m_lib.empty()) m_tileKey = TileKeyOf(m_tileSel);  // (an empty library: the books still to come keep the place)
 		m_tileTop = ScrollRow(LayoutTiles(m_canvasW, m_canvasH), TileCount(), m_tileSel, m_tileTop);
 		v.sel = m_tileSel;
 		v.topRow = m_tileTop;
@@ -803,11 +935,31 @@ namespace Reader
 	{
 		const int cols = LayoutTiles(m_canvasW, m_canvasH).cols;
 		const int n = TileCount(), old = m_tileSel;
+		if (m_tabFocus) {
+			// on the category tabs: Left / Right change it, Down (or Enter) goes back to the books
+			switch (a_key) {
+			case kLeft: SwitchCategory(-1); return 1;
+			case kRight: SwitchCategory(1); return 1;
+			case kDown:
+			case kEnter:
+				m_tabFocus = false;
+				RedrawTiles();
+				return 1;
+			case kUp: return 1;
+			default: return 0;
+			}
+		}
 		switch (a_key) {
 		case kLeft: m_tileSel = std::max(0, m_tileSel - 1); break;
 		case kRight: m_tileSel = std::min(n - 1, m_tileSel + 1); break;
 		case kUp:
-			if (m_tileSel >= cols) m_tileSel -= cols;
+			if (m_tileSel >= cols) {
+				m_tileSel -= cols;
+			} else {
+				m_tabFocus = true;  // the top row: up to the category tabs
+				RedrawTiles();
+				return 1;
+			}
 			break;
 		case kDown:
 			// into the last row even when it has no tile right below
@@ -816,6 +968,7 @@ namespace Reader
 		case kEnter: TileEnter(); return 1;
 		default: return 0;  // Back: the phone leaves the app
 		}
+		m_tileKey = TileKeyOf(m_tileSel);
 		if (m_tileSel != old) RedrawTiles();
 		return 1;
 	}
@@ -834,7 +987,6 @@ namespace Reader
 			SortLibrary();
 			RedrawTiles();
 			break;
-		case kGameTile: OnEvent({ kLink, "game", 0, 0, "" }); break;
 		case kRescanTile:
 			Scan();
 			RedrawTiles();
@@ -871,6 +1023,11 @@ namespace Reader
 			} else {
 				if (m_view == View::kSettings && m_settingsFromSystem) m_view = View::kLibrary;
 				m_settingsFromSystem = false;
+				if (m_view == View::kGame && m_gameState != 1) {
+					// the inventory may have changed while the phone was away
+					m_gameState = 1;
+					m_host.Fetch("inventory:BOOK", "inv");
+				}
 				Show();
 			}
 			return 0;
@@ -947,6 +1104,7 @@ namespace Reader
 			return 0;
 		case kKey:
 			if (m_view == View::kLibrary && Tiles()) return TileKey(ev.key);
+			if (m_view == View::kLibrary || m_view == View::kGame) return ListKey(ev.key);
 			if (m_view == View::kAudio) return AudioKey(ev.key);
 			if (m_view != View::kRead) return 0;
 			if (ev.key == kRight) TurnPage(1);
@@ -1075,6 +1233,7 @@ namespace Reader
 		if (t == "lib") {
 			++m_loadGen;    // a book still loading stays closed
 			SortLibrary();  // "recently read" changes while reading
+			m_settings.cat = 0;
 			Go(View::kLibrary, "pop");
 		} else if (StartsWith(t, "book:")) {
 			ShowInfo(t.substr(5), "push");
@@ -1183,6 +1342,7 @@ namespace Reader
 			m_host.Fetch("inventory:BOOK", "inv");
 			Show();
 		} else if (t == "game") {
+			if (m_settings.cat == 0) m_settings.cat = 1;
 			if (m_view == View::kLibrary || m_gameState != 2) {
 				m_gameState = 1;
 				m_host.Fetch("inventory:BOOK", "inv");
@@ -1190,6 +1350,9 @@ namespace Reader
 			Go(View::kGame, m_view == View::kLibrary ? "push" : "pop");
 		} else if (StartsWith(t, "gb:")) {
 			const auto id = t.substr(3);
+			// Back comes to this row of its category
+			m_settings.cat = IsAudioId(id) ? 2 : 1;
+			m_listKey[std::size_t(m_settings.cat)] = t;
 			for (const auto& [bid, name] : m_gameBooks)
 				if (bid == id) m_loadingTitle = name;
 			const uint32_t gen = ++m_loadGen;
@@ -1233,6 +1396,10 @@ namespace Reader
 	{
 		m_bookEntryKey.clear();
 		m_readBack = View::kGame;
+		if (m_settings.cat == 2) {
+			m_settings.cat = 1;
+			m_listKey[1] = "gb:" + a_id;
+		}
 		m_tocBack = View::kRead;
 		std::string saved;
 		int         para = 0;
@@ -1288,6 +1455,8 @@ namespace Reader
 			m_audioStatus.clear();
 		}
 		m_audioIds.insert(a_id);
+		m_settings.cat = 2;
+		m_listKey[2] = "gb:" + a_id;
 		if (!m_audio.scene) m_audioStatus = T("Zu diesem Audio-Log fehlt die Szene im Spiel.", "The game scene of this audio log is unknown.");
 		Go(View::kAudio, "push");
 	}

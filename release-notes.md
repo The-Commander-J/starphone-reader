@@ -1,3 +1,9 @@
+## Neu in 0.4.0
+
+- **Kategorien**: Oben im Reader stehen jetzt drei Reiter: *eBooks*, *Datenlogs* und *Audiologs* (die beiden letzten aus dem Inventar). In den Listen wechselst du mit ← →. In der Kachelansicht der eBooks drückst du in der obersten Reihe ↑, dann wechseln ← → die Kategorie und ↓ führt zurück zu den Büchern. Der Reader öffnet beim nächsten Mal wieder die zuletzt gewählte Kategorie.
+- **Kompakte Liste**: Datenlogs und Audiologs (und die eBooks in der Listenansicht) stehen in einer schmalen Liste mit kleinem Symbol, rund doppelt so viele Einträge auf einmal sichtbar. Neue Funde tragen ein orangefarbenes „NEU“, ein laufendes Audiolog ein blaues „läuft“. Unten stehen voller Titel und Herkunft (Spiel, DLC oder Mod) des gewählten Eintrags.
+- **Cursor bleibt**: Nach dem Zurückkehren aus einem Log oder eBook steht die Auswahl wieder auf demselben Eintrag, auch wenn sich die Sortierung inzwischen geändert hat.
+
 ## Neu in 0.3.9
 
 - **Aufgesammelt**: Funde öffnen sich jetzt standardmäßig direkt im Reader. Die Option heißt kürzer „Öffnen“ (englisch „Open“) und passt so in den Knopf. Wer lieber nur eine Nachricht möchte, stellt in den Einstellungen „Nachricht“ ein.

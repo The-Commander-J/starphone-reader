@@ -416,14 +416,18 @@ namespace Reader
 		Canvas           c(W, H, true);
 		const TileLayout L = LayoutTiles(W, H);
 
-		// header: name, count, the four-colour stripe
-		const float hf = float(std::min(W, H)) * 0.075f;
-		const int   hy = int(float(H) * 0.018f);
-		c.Text(L.pad, hy, v.header, hf, kInk);
-		const float cf = hf * 0.45f;
-		c.Text(W - L.pad - c.TextWidth(v.count, cf), hy + int(hf * 0.45f), v.count, cf, kDim);
-		const int sy = hy + int(hf * 1.22f), sw = std::max(8, W / 22);
-		for (int i = 0; i < 4; ++i) c.Fill(L.pad + i * sw, sy, sw, std::max(3, H / 260), kStripe[i]);
+		if (!v.tabs.empty()) {
+			DrawTabs(c, v.tabs, v.tab, v.tabFocus, L.pad);
+		} else {
+			// header: name, count, the four-colour stripe
+			const float hf = float(std::min(W, H)) * 0.075f;
+			const int   hy = int(float(H) * 0.018f);
+			c.Text(L.pad, hy, v.header, hf, kInk);
+			const float cf = hf * 0.45f;
+			c.Text(W - L.pad - c.TextWidth(v.count, cf), hy + int(hf * 0.45f), v.count, cf, kDim);
+			const int sy = hy + int(hf * 1.22f), sw = std::max(8, W / 22);
+			for (int i = 0; i < 4; ++i) c.Fill(L.pad + i * sw, sy, sw, std::max(3, H / 260), kStripe[i]);
+		}
 
 		// the grid (rows that do not fit are cut at the footer: the next row peeks in)
 		c.Clip(L.gridTop - L.gap, L.gridBottom);
@@ -465,7 +469,7 @@ namespace Reader
 				c.Fill(x, by, L.cellW, bar / 2 + 1, kLine);
 				c.Fill(x, by, int(float(L.cellW) * float(std::clamp(t.fraction, 0.0, 1.0))), bar / 2 + 1, t.fraction >= 0.995 ? kStripe[2] : kInk);
 			}
-			if (i == v.sel) {
+			if (i == v.sel && !v.tabFocus) {
 				const int t2 = std::max(3, W / 150), o = t2 + std::max(2, W / 250);
 				c.Frame(x - o, y - o, L.cellW + 2 * o, L.coverH + 2 * o, t2, kInk);
 			}
@@ -492,6 +496,189 @@ namespace Reader
 			c.Text(L.pad, y, c.Fit(sub, sf, W - 2 * L.pad), sf, kDim);
 		}
 		DrawPrompts(c, v.prompts, L);
+		return c.Take();
+	}
+
+	// ---- tabs and the compact list ----
+
+	void DrawTabs(Canvas& c, const std::vector<std::string>& a_tabs, int a_tab, bool a_focus, int a_pad)
+	{
+		const int   W = c.W(), H = c.H();
+		const float u = float(std::min(W, H));
+		const int   y = int(float(H) * 0.022f);
+		float       tf = u * 0.052f;
+		const int   gapX = int(u * 0.05f);
+		auto        width = [&](float f) {
+            int w = 0;
+            for (const auto& t : a_tabs) w += c.TextWidth(t, f) + gapX;
+            return w - gapX;
+		};
+		while (tf > 10.0f && width(tf) > W - 2 * a_pad) tf *= 0.94f;
+		int x = a_pad;
+		for (int i = 0; i < int(a_tabs.size()); ++i) {
+			const auto& t = a_tabs[std::size_t(i)];
+			const int   tw = c.TextWidth(t, tf);
+			const bool  on = i == a_tab;
+			c.Text(x, y, t, tf, on ? kInk : kDim);
+			if (on) {
+				// the four-colour stripe under the chosen one
+				const int sy = y + int(tf * 1.3f), sh = std::max(3, H / 260);
+				for (int k = 0; k < 4; ++k) c.Fill(x + tw * k / 4, sy, tw * (k + 1) / 4 - tw * k / 4, sh, kStripe[k]);
+				if (a_focus) {
+					const int t2 = std::max(2, W / 200), o = int(tf * 0.35f);
+					c.Frame(x - o, y - o / 2, tw + 2 * o, int(tf * 1.3f) + sh + o, t2, kInk);
+				}
+			}
+			x += tw + gapX;
+		}
+	}
+
+	ListLayout LayoutList(int W, int H)
+	{
+		const TileLayout T = LayoutTiles(W, H);
+		ListLayout       L;
+		L.pad = T.pad;
+		L.top = T.gridTop - T.gap / 2;
+		const float u = float(std::min(W, H));
+		L.rowH = std::max(24, int(u * 0.09f));
+		L.footerTop = T.footerTop;
+		L.bottom = L.footerTop - int(u * 0.01f);
+		return L;
+	}
+
+	int ScrollList(const ListLayout& L, int a_count, int a_sel, int a_top)
+	{
+		const int vis = L.Visible();
+		int       top = std::clamp(a_top, 0, std::max(0, a_count - vis));
+		if (a_sel < top) top = a_sel;
+		if (a_sel >= top + vis) top = a_sel - vis + 1;
+		// one row of air above and below the selection when there is more
+		if (a_sel > 0 && a_sel == top && top > 0) --top;
+		if (a_sel + 1 < a_count && a_sel == top + vis - 1) ++top;
+		return std::clamp(top, 0, std::max(0, a_count - vis));
+	}
+
+	namespace
+	{
+		// a small sheet of paper with lines
+		void DataGlyph(Canvas& c, int cx, int cy, int s, Rgb a_c)
+		{
+			const int w = s * 3 / 4, h = s, x = cx - w / 2, y = cy - h / 2, t = std::max(1, s / 12);
+			c.Frame(x, y, w, h, t, a_c);
+			for (int k = 0; k < 3; ++k) c.Fill(x + w / 5, y + h * (k + 1) / 4 - t / 2, w * 3 / 5 - (k == 2 ? w / 5 : 0), t, a_c);
+		}
+
+		// four bars like a voice, in the stripe colours
+		void AudioGlyph(Canvas& c, int cx, int cy, int s, bool a_colour)
+		{
+			const int   bw = std::max(2, s / 7), gap = std::max(1, s / 9);
+			const float hs[4] = { 0.45f, 0.95f, 0.65f, 0.8f };
+			const int   x0 = cx - (4 * bw + 3 * gap) / 2;
+			for (int k = 0; k < 4; ++k) {
+				const int h = std::max(bw, int(float(s) * hs[k]));
+				c.Fill(x0 + k * (bw + gap), cy - h / 2, bw, h, a_colour ? kStripe[k] : kDim);
+			}
+		}
+	}
+
+	Image DrawList(const ListView& v, int W, int H)
+	{
+		Canvas           c(W, H, true);
+		const TileLayout T = LayoutTiles(W, H);
+		const ListLayout L = LayoutList(W, H);
+		const float      u = float(std::min(W, H));
+		DrawTabs(c, v.tabs, v.tab, v.tabFocus, L.pad);
+
+		const int   n = int(v.rows.size());
+		const float tf = float(L.rowH) * 0.43f;
+		const int   gs = int(float(L.rowH) * 0.42f);  // glyph size
+		bool        anyItem = false;
+		for (const auto& r : v.rows) anyItem = anyItem || r.kind != ListRow::kAction;
+		int offsetY = 0;  // below the hint when there is nothing to list
+		if (!anyItem && !v.emptyText.empty()) {
+			// the hint first, the actions below it
+			const float ef = u * 0.042f;
+			int         y = L.top + int(ef * 0.6f);
+			for (const auto& l : c.Wrap(v.emptyText, ef, W - 2 * L.pad, 4)) {
+				c.Text(L.pad, y, l, ef, kDim);
+				y += int(ef * 1.3f);
+			}
+			offsetY = y + int(ef * 0.6f) - L.top;
+		}
+		c.Clip(L.top, L.bottom);
+		int prevKind = -1;
+		for (int i = v.top; i < n; ++i) {
+			const ListRow& r = v.rows[std::size_t(i)];
+			const int      y = L.top + offsetY + (i - v.top) * L.rowH;
+			if (y > L.bottom) break;
+			const bool sel = i == v.sel && !v.tabFocus;
+			// a thin line where the actions start
+			if (r.kind == ListRow::kAction && prevKind >= 0 && prevKind != ListRow::kAction) c.Fill(L.pad, y, W - 2 * L.pad, 1, kLine);
+			prevKind = r.kind;
+			if (sel) {
+				c.Fill(L.pad / 2, y + 2, W - L.pad, L.rowH - 4, kPanel, 0.95f);
+				c.Fill(L.pad / 2, y + 2, std::max(3, W / 180), L.rowH - 4, kInk);
+			}
+			const int cy = y + L.rowH / 2;
+			int       x = L.pad + int(u * 0.01f);
+			const int glyphW = int(float(L.rowH) * 0.62f);
+			switch (r.kind) {
+			case ListRow::kBook:
+				if (r.cover) {
+					const int ch = L.rowH - 10, cw = ch * 2 / 3;
+					c.Cover(*r.cover, x + (glyphW - cw) / 2, y + 5, cw, ch);
+				} else {
+					const int ch = L.rowH - 10, cw = ch * 2 / 3;
+					c.Fill(x + (glyphW - cw) / 2, y + 5, cw, ch, kLine);
+				}
+				break;
+			case ListRow::kData: DataGlyph(c, x + glyphW / 2, cy, gs, sel ? kInk : kDim); break;
+			case ListRow::kAudio: AudioGlyph(c, x + glyphW / 2, cy, gs, sel || r.badgeStyle == 2); break;
+			case ListRow::kAction:
+				if (!r.icon || !c.Icon(r.icon, x + glyphW / 2, cy, float(gs), kDim)) c.FillCircle(x + glyphW / 2, cy, float(gs) * 0.15f, kDim);
+				break;
+			}
+			x += glyphW + int(u * 0.025f);
+			// the badge on the right
+			int right = W - L.pad - int(u * 0.01f);
+			if (!r.badge.empty()) {
+				const float bf = tf * 0.72f;
+				const int   bw = c.TextWidth(r.badge, bf);
+				if (r.badgeStyle == 0) {
+					c.Text(right - bw, cy - int(bf * 0.62f), r.badge, bf, kDim);
+					right -= bw + int(u * 0.03f);
+				} else {
+					const int ph = int(bf * 1.45f), pw = bw + int(bf * 1.0f);
+					const Rgb col = r.badgeStyle == 1 ? kStripe[1] : kStripe[3];
+					c.Fill(right - pw, cy - ph / 2, pw, ph, col);
+					c.Text(right - pw + int(bf * 0.5f), cy - int(bf * 0.62f), r.badge, bf, r.badgeStyle == 1 ? kBgTop : kInk);
+					right -= pw + int(u * 0.03f);
+				}
+			}
+			const Rgb col = r.kind == ListRow::kAction ? (sel ? kInk : kDim) : kInk;
+			c.Text(x, cy - int(tf * 0.62f), c.Fit(r.title, tf, std::max(10, right - x)), tf, col);
+		}
+		c.NoClip();
+
+		// scroll marks
+		const int mark = std::max(6, W / 70);
+		if (v.top > 0) c.Fill(W - L.pad / 3 - mark / 2, L.top, mark, mark, kDim);
+		if (v.top + L.Visible() < n) c.Fill(W - L.pad / 3 - mark / 2, L.bottom - mark, mark, mark, kDim);
+
+		// footer: the selected row in full
+		c.Fill(0, L.footerTop, W, T.promptTop - L.footerTop, kPanel, 0.85f);
+		c.Fill(0, L.footerTop, W, std::max(1, H / 500), kLine);
+		const float ff = u * 0.05f, sf = ff * 0.72f;
+		int         y = L.footerTop + int(ff * 0.45f);
+		if (!v.tabFocus && v.sel >= 0 && v.sel < n) {
+			const ListRow& r = v.rows[std::size_t(v.sel)];
+			c.Text(L.pad, y, c.Fit(r.title, ff, W - 2 * L.pad), ff, kInk);
+			y += int(ff * 1.3f);
+			c.Text(L.pad, y, c.Fit(r.sub, sf, W - 2 * L.pad), sf, kDim);
+		} else if (v.tabFocus && v.tab >= 0 && v.tab < int(v.tabs.size())) {
+			c.Text(L.pad, y, v.tabs[std::size_t(v.tab)], ff, kInk);
+		}
+		DrawPrompts(c, v.prompts, T);
 		return c.Take();
 	}
 }

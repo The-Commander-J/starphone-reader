@@ -13,6 +13,7 @@
 
 #include <cstdint>
 #include <functional>
+#include <array>
 #include <map>
 #include <memory>
 #include <set>
@@ -22,7 +23,7 @@
 namespace Reader
 {
 	inline constexpr const char* kAppId = "commanderj.reader";
-	inline constexpr const char* kVersion = "0.3.9";
+	inline constexpr const char* kVersion = "0.4.0";
 
 	// the phone's event numbers (StarPhoneAPI.h)
 	enum EventType { kOpen = 1, kClose = 2, kLink = 3, kKey = 4, kLanguage = 5, kPhone = 6, kText = 7, kDialog = 8, kTimer = 9, kFetch = 10, kAction = 11, kTopic = 12 };
@@ -117,6 +118,7 @@ namespace Reader
 		int  gameSort = 0;  // books you carry: 0 newest first, 1 by name
 		int  audioStyle = 0;  // audio logs: 0 scope, 1 bars, 2 ring
 		int  pickup = 2;    // a book / note / audio log picked up: 0 nothing, 1 a message, 2 open it in the reader
+		int  cat = 0;       // the category shown first: 0 eBooks, 1 data logs, 2 audio logs
 
 		std::string Save() const;
 		void        Load(const std::string& a_text);
@@ -147,6 +149,11 @@ namespace Reader
 		int                               PageCount() const { return int(m_pages.size()); }
 		const Settings&                   CurrentSettings() const { return m_settings; }
 		int                               TileSelection() const { return m_tileSel; }
+		bool                              TabFocus() const { return m_tabFocus; }
+		int                               Category() const { return m_settings.cat; }
+		// the rows of a list category (0 the library as a list, 1 data logs, 2 audio logs) and the selected one
+		std::vector<ListRow>              ListRows(int a_cat) const;
+		int                               ListSelection() const { return m_listSel[std::size_t(std::clamp(m_settings.cat, 0, 2))]; }
 
 		// the size of the last tile picture (Host::CanvasSize when it was drawn)
 		int CanvasW() const { return m_canvasW; }
@@ -162,7 +169,6 @@ namespace Reader
 		void Show(const char* a_anim = "");
 		void Go(View a_view, const char* a_anim);
 
-		std::string LibraryPage() const;
 		bool        Tiles() const { return m_settings.view == 0; }
 		int         TileCount() const;
 		void        RedrawTiles();
@@ -174,7 +180,11 @@ namespace Reader
 		std::string MenuPage() const;
 		std::string MarksPage() const;
 		std::string SettingsPage() const;
-		std::string GamePage() const;
+		std::vector<std::string> TabNames() const;
+		void                     RedrawList();
+		int                      ListKey(int a_key);
+		void                     SwitchCategory(int a_delta);
+		std::string              TileKeyOf(int a_index) const;
 		std::string LoadingPage() const;
 		std::string MessagePage() const;
 
@@ -229,6 +239,10 @@ namespace Reader
 
 		std::vector<LibraryEntry> m_lib;
 		int                       m_tileSel = 0, m_tileTop = 0;
+		std::string               m_tileKey;  // the selected tile ("book:<key>", "#<special>"): kept when the order changes
+		bool                      m_tabFocus = false;  // the selection is on the category tabs
+		std::array<int, 3>         m_listSel{}, m_listTop{};
+		std::array<std::string, 3> m_listKey;  // the selected row's target per category: kept when the list changes
 		uint32_t                  m_drawGen = 0;
 		int                       m_canvasW = 756, m_canvasH = 1230;
 		bool                      m_scanning = false, m_scanned = false;

@@ -91,6 +91,9 @@ namespace Reader
 		std::vector<Tile> tiles;
 		int               sel = 0, topRow = 0;
 		std::string       header, count;  // "eBooks", "12 Bücher"
+		std::vector<std::string> tabs;     // the categories at the top (instead of the header when set)
+		int                      tab = 0;
+		bool                     tabFocus = false;  // the selection is on the tab bar (Left / Right change the category)
 		std::vector<std::pair<std::string, std::string>> prompts;  // key help at the bottom: (key, label)
 	};
 
@@ -108,6 +111,44 @@ namespace Reader
 	int ScrollRow(const TileLayout& a_layout, int a_count, int a_sel, int a_top);
 
 	Image DrawTiles(const TileView& a_view, int a_w, int a_h);
+
+	// ---- the compact list (inventory logs, the library as a list) ----
+
+	struct ListRow
+	{
+		enum Kind { kBook, kData, kAudio, kAction };
+		Kind                         kind = kData;
+		std::string                  title, sub;  // sub: shown in the footer for the selected row
+		std::string                  badge;       // "NEU", "läuft", "42 %"
+		int                          badgeStyle = 0;  // 0 plain (dim text), 1 new (orange), 2 playing (blue)
+		std::shared_ptr<const Image> cover;   // books
+		uint32_t                     icon = 0;  // actions
+		std::string                  target;    // what Enter does ("gb:<id>", "book:<key>", "sort", ...)
+	};
+
+	struct ListView
+	{
+		std::vector<std::string> tabs;
+		int                      tab = 0;
+		bool                     tabFocus = false;
+		std::vector<ListRow>     rows;
+		int                      sel = 0, top = 0;
+		std::string              emptyText;  // shown when there is no item row
+		std::vector<std::pair<std::string, std::string>> prompts;
+	};
+
+	struct ListLayout
+	{
+		int pad = 0, top = 0, bottom = 0, rowH = 0, footerTop = 0;
+		int Visible() const { return std::max(1, (bottom - top) / std::max(1, rowH)); }
+	};
+
+	ListLayout LayoutList(int a_w, int a_h);
+	int        ScrollList(const ListLayout& a_layout, int a_count, int a_sel, int a_top);
+	Image      DrawList(const ListView& a_view, int a_w, int a_h);
+
+	// the category tabs at the top (a_focus: framed, Left / Right change it)
+	void DrawTabs(Canvas& a_canvas, const std::vector<std::string>& a_tabs, int a_tab, bool a_focus, int a_pad);
 
 	// the key help bar in the phone's style, where the phone draws its own (a_layout.promptTop)
 	void DrawPrompts(Canvas& a_canvas, const std::vector<std::pair<std::string, std::string>>& a_prompts, const TileLayout& a_layout);
