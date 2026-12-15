@@ -39,7 +39,7 @@ Data\SFSE\Plugins\StarPhoneReader\books\      <- hierhin kommen deine Bücher
 
 | Ansicht | Tasten |
 |---|---|
-| Bibliothek (Kacheln) | Cover im Raster: 3 pro Reihe, bei breiterem Bildschirm 4 oder 5 (folgt `screen_aspect` in PhoneTest.ini). Pfeiltasten wählen, Enter öffnet die Buchseite, Zurück verlässt die App. Unten steht das gewählte Buch mit Autor und Fortschritt. Am Ende: *Sortieren* (zuletzt gelesen, Titel, Autor, Neueste), *Aus dem Inventar*, *Neu einlesen*, *Einstellungen* |
+| Bibliothek (Kacheln) | Cover im Raster: 3 pro Reihe, bei breiterem Bildschirm 4 oder 5 (folgt `screen_aspect` in PhoneTest.ini). Pfeiltasten wählen, Enter öffnet die Buchseite, Zurück verlässt die App. Unten steht das gewählte Buch mit Autor und Fortschritt. Am Ende: *Sortieren* (zuletzt gelesen, Titel, Autor, Neueste), *Neu einlesen*, *Einstellungen*. ↑ in der obersten Reihe führt zu den Kategorie-Reitern. |
 | Bibliothek (Liste) | Hoch / Runter wählen, Enter öffnet die Buchseite. Oben: *Weiterlesen* und die Sortierung (Zuletzt / Titel / Autor, mit Links / Rechts) |
 | Buchseite | Cover, Fortschritt, *Lesen*, *Inhaltsverzeichnis*, *Lesezeichen*, *Von vorn beginnen* |
 | Lesen | **Links / Rechts blättern**, Hoch / Runter scrollen, **Enter öffnet das Menü**, Zurück zur Buchseite |
@@ -47,6 +47,8 @@ Data\SFSE\Plugins\StarPhoneReader\books\      <- hierhin kommen deine Bücher
 
 Der Fortschritt wird bei jedem Umblättern gespeichert (für alle Charaktere gleich). Das zuletzt gelesene Buch steht
 auf Wunsch auf dem Startbildschirm des Handys („Dune · 42 %“).
+
+**Kategorien:** Oben stehen die Reiter *eBooks*, *Datenlogs* und *Audiologs*; ← → wechselt (in der Kachelansicht erst ↑ auf die Reiter). Datenlogs und Audiologs kommen aus dem Inventar und stehen in einer kompakten Liste. Nach dem Zurückkehren steht der Cursor wieder auf demselben Eintrag.
 
 **Bücher aus dem Inventar:** liest die Bücher und Notizen, die der Charakter trägt, mit dem Text des Spiels.
 
