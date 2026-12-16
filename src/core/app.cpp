@@ -752,13 +752,14 @@ namespace Reader
 			r.title = name;
 			r.target = "gb:" + id;
 			std::string seenAt;
-			r.seen = m_host.StoreGet("r:" + id, seenAt);
+			const bool  seen = m_host.StoreGet("r:" + id, seenAt);
+			r.unseen = !seen;
 			if (playing) r.badge = T("läuft", "playing"), r.badgeStyle = 2;
-			else if (fresh && !r.seen) r.badge = T("NEU", "NEW"), r.badgeStyle = 1;
+			else if (fresh && !seen) r.badge = T("NEU", "NEW"), r.badgeStyle = 1;
 			std::string what = audio ? T("Audiolog", "Audio log") : T("Datenlog", "Data log");
 			if (playing) what += "  \xC2\xB7  " + T("läuft", "playing");
-			else if (r.seen) what += "  \xC2\xB7  " + (audio ? T("angehört", "listened to") : T("gelesen", "read"));
-			else if (fresh) what += "  \xC2\xB7  " + T("neu", "new");
+			else if (seen) what += "  \xC2\xB7  " + (audio ? T("angehört", "listened to") : T("gelesen", "read"));
+			else what += "  \xC2\xB7  " + (fresh ? T("neu", "new") : (audio ? T("noch nicht angehört", "not listened to yet") : T("noch nicht gelesen", "not read yet")));
 			r.sub = what;
 			rows.push_back(std::move(r));
 		}

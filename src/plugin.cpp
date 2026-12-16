@@ -17,6 +17,7 @@
 #include "RE/T/TESFile.h"
 #include "RE/V/Variable.h"
 #include "RE/T/TESForm.h"
+#include "RE/E/Events.h"
 
 #include "StarPhoneAPI.h"
 #include "core/app.h"
@@ -175,6 +176,53 @@ namespace
 
 	private:
 		std::uint32_t m_scene;
+	};
+
+	// the game's subtitle off the screen (what the HUD does when a line ends); on the game's main thread
+	void SendHideSubtitle()
+	{
+		if (auto* source = RE::HideSubtitleEvent::Event::GetEventSource()) {
+			const RE::HideSubtitleEvent::Event ev{};
+			source->Notify(ev);
+		}
+	}
+
+	bool HideSubtitleSafe()
+	{
+		__try {
+			SendHideSubtitle();
+			return true;
+		} __except (1) {
+			return false;
+		}
+	}
+
+	void HideSubtitleSoon()
+	{
+		const auto tasks = SFSE::GetTaskInterface();
+		if (!tasks) return;
+		tasks->AddTask([]() {
+			if (!HideSubtitleSafe()) REX::WARN("subtitle: could not hide it");
+		});
+	}
+
+	// Scene.Stop() done: the line being spoken keeps its subtitle until it would have ended; take it off now and
+	// once more a moment later (the HUD may still be showing the line when the first one arrives)
+	class StopCallback : public RE::BSScript::IStackCallbackFunctor
+	{
+	public:
+		void CallQueued() override {}
+		void CallCanceled() override {}
+		void StartMultiDispatch() override {}
+		void EndMultiDispatch() override {}
+		void operator()(RE::BSScript::Variable) override
+		{
+			HideSubtitleSoon();
+			std::thread([]() {
+				std::this_thread::sleep_for(std::chrono::milliseconds(700));
+				HideSubtitleSoon();
+			}).detach();
+		}
 	};
 
 	int64_t SteadyMs()
@@ -353,7 +401,9 @@ namespace
 		{
 			g_askedScene.store(a_sceneId);
 			g_sceneState.store(a_start ? -1 : 0);
-			return CallScene(a_sceneId, a_start ? "Start" : "Stop", {}, true);
+			if (a_start) return CallScene(a_sceneId, "Start", {}, true);
+			RE::BSTSmartPointer<RE::BSScript::IStackCallbackFunctor> callback(new StopCallback());
+			return CallScene(a_sceneId, "Stop", callback, true);
 		}
 
 		int SceneState(uint32_t a_sceneId) override

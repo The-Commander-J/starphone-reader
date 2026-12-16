@@ -48,7 +48,7 @@ Data\SFSE\Plugins\StarPhoneReader\books\      <- hierhin kommen deine Bücher
 Der Fortschritt wird bei jedem Umblättern gespeichert (für alle Charaktere gleich). Das zuletzt gelesene Buch steht
 auf Wunsch auf dem Startbildschirm des Handys („Dune · 42 %“).
 
-**Kategorien:** Oben stehen die Reiter *eBooks*, *Datenlogs* und *Audiologs*; ← → wechselt (in der Kachelansicht → am rechten Rand oder ↑ auf die Reiter). Geöffnete Logs tragen ein Augen-Symbol. Datenlogs und Audiologs kommen aus dem Inventar und stehen in einer kompakten Liste. Nach dem Zurückkehren steht der Cursor wieder auf demselben Eintrag.
+**Kategorien:** Oben stehen die Reiter *eBooks*, *Datenlogs* und *Audiologs*; ← → wechselt (in der Kachelansicht → am rechten Rand oder ↑ auf die Reiter). Noch nie geöffnete Logs tragen ein durchgestrichenes Auge. Datenlogs und Audiologs kommen aus dem Inventar und stehen in einer kompakten Liste. Nach dem Zurückkehren steht der Cursor wieder auf demselben Eintrag.
 
 **Bücher aus dem Inventar:** liest die Bücher und Notizen, die der Charakter trägt, mit dem Text des Spiels.
 

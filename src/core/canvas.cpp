@@ -641,7 +641,7 @@ namespace Reader
 			x += glyphW + int(u * 0.025f);
 			// the badge on the right
 			int right = W - L.pad - int(u * 0.01f);
-			if (r.seen && r.badge.empty()) {
+			if (r.unseen && r.badgeStyle != 2) {
 				// an eye: two arcs and the pupil
 				const float ew = float(gs) * 1.15f, eh = float(gs) * 0.62f;
 				const int   ex = right - int(ew / 2);
@@ -658,6 +658,10 @@ namespace Reader
 						if (cover > 0.0f) c.Fill(ex + px, cy + py, 1, 1, ec, cover);
 					}
 				c.FillCircle(ex, cy, eh * 0.28f, ec);
+				// struck through: not opened yet
+				const float sx = ew * 0.55f, sy = eh * 0.85f;
+				c.FillTriangle(float(ex) - sx, float(cy) - sy - th * 0.5f, float(ex) + sx, float(cy) + sy - th * 0.5f, float(ex) + sx, float(cy) + sy + th * 0.5f, ec);
+				c.FillTriangle(float(ex) - sx, float(cy) - sy - th * 0.5f, float(ex) - sx, float(cy) - sy + th * 0.5f, float(ex) + sx, float(cy) + sy + th * 0.5f, ec);
 				right -= int(ew) + int(u * 0.03f);
 			}
 			if (!r.badge.empty()) {
@@ -674,7 +678,7 @@ namespace Reader
 					right -= pw + int(u * 0.03f);
 				}
 			}
-			const Rgb col = r.kind == ListRow::kAction ? (sel ? kInk : kDim) : r.seen && !sel ? kDim : kInk;
+			const Rgb col = r.kind == ListRow::kAction ? (sel ? kInk : kDim) : kInk;
 			c.Text(x, cy - int(tf * 0.62f), c.Fit(r.title, tf, std::max(10, right - x)), tf, col);
 		}
 		c.NoClip();

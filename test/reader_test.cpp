@@ -808,7 +808,7 @@ namespace
 		{
 			// opened: marked as read (an eye), no origin in the text
 			const auto r = app2.ListRows(1)[std::size_t(app2.ListSelection())];
-			CHECK(r.seen && r.sub.find("gelesen") != std::string::npos && r.sub.find("Starfield") == std::string::npos);
+			CHECK(!r.unseen && r.sub.find("gelesen") != std::string::npos && r.sub.find("Starfield") == std::string::npos);
 		}
 		CHECK(app2.OnEvent(Key(kDown)) == 1 && app2.ListRows(1)[std::size_t(app2.ListSelection())].target == "gsortnext");
 		CHECK(app2.OnEvent(Key(kUp)) == 1 && app2.ListRows(1)[std::size_t(app2.ListSelection())].target == "gb:0001A2B3");

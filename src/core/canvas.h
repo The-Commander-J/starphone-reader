@@ -121,7 +121,7 @@ namespace Reader
 		std::string                  title, sub;  // sub: shown in the footer for the selected row
 		std::string                  badge;       // "NEU", "läuft", "42 %"
 		int                          badgeStyle = 0;  // 0 plain (dim text), 1 new (orange), 2 playing (blue)
-		bool                         seen = false;    // opened before: dimmer, an eye on the right
+		bool                         unseen = false;  // a log never opened: a struck-through eye on the right
 		std::shared_ptr<const Image> cover;   // books
 		uint32_t                     icon = 0;  // actions
 		std::string                  target;    // what Enter does ("gb:<id>", "book:<key>", "sort", ...)

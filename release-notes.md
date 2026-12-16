@@ -1,3 +1,8 @@
+## Neu in 0.4.2
+
+- **Ungeöffnet statt gelesen**: Logs, die du noch nie geöffnet hast, tragen jetzt ein durchgestrichenes Auge. Geöffnete Logs haben kein Symbol mehr und sind nicht mehr abgedunkelt.
+- **Audiolog stoppen**: Beim Stoppen nimmt der Reader den Untertitel des Spiels sofort vom Bildschirm (Versuch, bitte im Spiel prüfen). Der gerade gesprochene Satz wird vom Spiel weiterhin zu Ende gesprochen.
+
 ## Neu in 0.4.1
 
 - **Gelesen-Markierung**: Bereits geöffnete Datenlogs und Audiologs werden etwas dunkler und tragen rechts ein Augen-Symbol.
