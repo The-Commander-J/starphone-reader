@@ -17,7 +17,8 @@
 #include "RE/T/TESFile.h"
 #include "RE/V/Variable.h"
 #include "RE/T/TESForm.h"
-#include "RE/E/Events.h"
+#include "RE/B/BSTEvent.h"
+#include "RE/IDs.h"
 
 #include "StarPhoneAPI.h"
 #include "core/app.h"
@@ -179,10 +180,16 @@ namespace
 	};
 
 	// the game's subtitle off the screen (what the HUD does when a line ends); on the game's main thread
+	// RE::HideSubtitleEvent::Event (an empty event) without RE/E/Events.h, which needs half the game's types
+	struct HideSubtitle
+	{};
+
 	void SendHideSubtitle()
 	{
-		if (auto* source = RE::HideSubtitleEvent::Event::GetEventSource()) {
-			const RE::HideSubtitleEvent::Event ev{};
+		using source_t = RE::BSTEventSource<HideSubtitle>* (*)();
+		static REL::Relocation<source_t> getSource{ RE::ID::HideSubtitleEvent::Event::GetEventSource };
+		if (auto* source = getSource()) {
+			const HideSubtitle ev{};
 			source->Notify(ev);
 		}
 	}
