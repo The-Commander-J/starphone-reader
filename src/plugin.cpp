@@ -5,6 +5,7 @@
 // (Worker); its results go into the app under g_lock, like the events, so the app sees one thread at a time.
 
 #include "SFSE/SFSE.h"
+#include "RE/Starfield.h"
 #include "RE/G/GameVM.h"
 #include "RE/I/IObjectHandlePolicy.h"
 #include "RE/I/IStackCallbackSaveInterface.h"
@@ -180,16 +181,45 @@ namespace
 	};
 
 	// the game's subtitle off the screen (what the HUD does when a line ends); on the game's main thread
-	// RE::HideSubtitleEvent::Event (an empty event) without RE/E/Events.h, which needs half the game's types
-	struct HideSubtitle
-	{};
+	// ---- the subtitle of a stopped audio log ----
+	// Scene.Stop() lets the line being spoken finish, and the game keeps its subtitle: hidden by the HUD event, it came
+	// back when an NPC spoke next. So: hide it, clear it where the speaker holds it, and hide it again whenever the game
+	// shows one of the stopped log's lines (for a while after the stop).
+
+	Reader::App* g_reader = nullptr;
+
+	std::mutex               g_stoppedLock;
+	std::vector<std::string> g_stoppedLines;  // the stopped log's lines (start of each, to compare)
+	int64_t                  g_stoppedUntil = 0;  // steady ms
+
+	int64_t SteadyMs();
+
+	std::string LineKey(std::string_view a_text)
+	{
+		// compare the first characters, letters and digits only (the game may add or drop quotes and spaces)
+		std::string k;
+		for (const char ch : a_text) {
+			if (std::isalnum(static_cast<unsigned char>(ch)) || (static_cast<unsigned char>(ch) & 0x80)) k += ch;
+			if (k.size() >= 24) break;
+		}
+		return k;
+	}
+
+	bool IsStoppedLine(std::string_view a_text)
+	{
+		if (a_text.empty()) return false;
+		const auto      key = LineKey(a_text);
+		std::lock_guard lk(g_stoppedLock);
+		if (key.size() < 6 || SteadyMs() > g_stoppedUntil) return false;
+		for (const auto& l : g_stoppedLines)
+			if (l == key) return true;
+		return false;
+	}
 
 	void SendHideSubtitle()
 	{
-		using source_t = RE::BSTEventSource<HideSubtitle>* (*)();
-		static REL::Relocation<source_t> getSource{ RE::ID::HideSubtitleEvent::Event::GetEventSource };
-		if (auto* source = getSource()) {
-			const HideSubtitle ev{};
+		if (auto* source = RE::HideSubtitleEvent::Event::GetEventSource()) {
+			const RE::HideSubtitleEvent::Event ev{};
 			source->Notify(ev);
 		}
 	}
@@ -204,13 +234,119 @@ namespace
 		}
 	}
 
-	void HideSubtitleSoon()
+	// the speaker's high-process data, read with care (null when there is none)
+	RE::HighProcessData* HighOf(RE::Actor* a_actor)
+	{
+		__try {
+			const auto process = a_actor ? a_actor->currentProcess : nullptr;
+			return process ? process->high : nullptr;
+		} __except (1) {
+			return nullptr;
+		}
+	}
+
+	const char* VoiceSubtitleOf(RE::HighProcessData* a_high)
+	{
+		__try {
+			const char* s = a_high ? a_high->strVoiceSubtitle.c_str() : nullptr;
+			return s && s[0] ? s : nullptr;
+		} __except (1) {
+			return nullptr;
+		}
+	}
+
+	// actors that still hold a line of the stopped log as their voice subtitle: cleared (main thread)
+	int ClearStoppedSubtitles(bool a_log)
+	{
+		std::vector<RE::Actor*> actors;
+		if (auto* player = RE::PlayerCharacter::GetSingleton()) actors.push_back(player);
+		std::vector<RE::NiPointer<RE::Actor>> keep;
+		if (auto* lists = RE::ProcessLists::GetSingleton()) {
+			for (const auto& handle : lists->highActorHandles) {
+				auto actor = handle.get();
+				if (actor) {
+					actors.push_back(actor.get());
+					keep.push_back(std::move(actor));
+				}
+			}
+		}
+		int cleared = 0;
+		for (auto* actor : actors) {
+			auto* high = HighOf(actor);
+			const char* text = VoiceSubtitleOf(high);
+			if (!text) continue;
+			const bool ours = IsStoppedLine(text);
+			if (a_log) REX::INFO("subtitle: actor {:08X} holds \"{}\"{}", actor->GetFormID(), std::string_view(text).substr(0, 60), ours ? " (the stopped log: cleared)" : "");
+			if (ours) {
+				high->strVoiceSubtitle = "";
+				++cleared;
+			}
+		}
+		return cleared;
+	}
+
+	void HideSubtitleSoon(bool a_log)
 	{
 		const auto tasks = SFSE::GetTaskInterface();
 		if (!tasks) return;
-		tasks->AddTask([]() {
+		tasks->AddTask([a_log]() {
+			int cleared = 0;
+			try {
+				cleared = ClearStoppedSubtitles(a_log);
+			} catch (...) {
+				REX::WARN("subtitle: could not look at the speakers");
+			}
 			if (!HideSubtitleSafe()) REX::WARN("subtitle: could not hide it");
+			else if (a_log) REX::INFO("subtitle: hidden ({} cleared)", cleared);
 		});
+	}
+
+	// the game shows a subtitle: one of the stopped log's lines goes again at once
+	class SubtitleWatch : public RE::BSTEventSink<RE::ShowSubtitleEvent::Event>
+	{
+	public:
+		RE::BSEventNotifyControl ProcessEvent(const RE::ShowSubtitleEvent::Event& a_event, RE::BSTEventSource<RE::ShowSubtitleEvent::Event>*) override
+		{
+			if (a_event.subtitleText && IsStoppedLine(a_event.subtitleText)) {
+				REX::INFO("subtitle: the stopped log's line came back (\"{}\"): hidden", std::string_view(a_event.subtitleText).substr(0, 60));
+				HideSubtitleSoon(false);
+			}
+			return RE::BSEventNotifyControl::kContinue;
+		}
+	};
+
+	void WatchSubtitles()
+	{
+		static bool done = false;
+		if (done) return;
+		done = true;
+		static SubtitleWatch watch;
+		try {
+			if (auto* source = RE::ShowSubtitleEvent::Event::GetEventSource()) {
+				source->RegisterSink(&watch);
+				REX::INFO("subtitle: watching");
+			}
+		} catch (...) {
+			REX::WARN("subtitle: could not watch");
+		}
+	}
+
+	void NoteStoppedLog(const std::vector<std::string>& a_lines)
+	{
+		std::lock_guard lk(g_stoppedLock);
+		g_stoppedLines.clear();
+		for (const auto& l : a_lines) {
+			const auto k = LineKey(l);
+			if (k.size() >= 6) g_stoppedLines.push_back(k);
+		}
+		g_stoppedUntil = SteadyMs() + 15 * 60 * 1000;  // a stale line can come back much later
+	}
+
+	void ForgetStoppedLog()
+	{
+		std::lock_guard lk(g_stoppedLock);
+		g_stoppedLines.clear();
+		g_stoppedUntil = 0;
 	}
 
 	// Scene.Stop() done: the line being spoken keeps its subtitle until it would have ended; take it off now and
@@ -224,10 +360,10 @@ namespace
 		void EndMultiDispatch() override {}
 		void operator()(RE::BSScript::Variable) override
 		{
-			HideSubtitleSoon();
+			HideSubtitleSoon(true);
 			std::thread([]() {
 				std::this_thread::sleep_for(std::chrono::milliseconds(700));
-				HideSubtitleSoon();
+				HideSubtitleSoon(true);
 			}).detach();
 		}
 	};
@@ -408,7 +544,16 @@ namespace
 		{
 			g_askedScene.store(a_sceneId);
 			g_sceneState.store(a_start ? -1 : 0);
-			if (a_start) return CallScene(a_sceneId, "Start", {}, true);
+			WatchSubtitles();
+			if (a_start) {
+				ForgetStoppedLog();  // its lines may show again now
+				return CallScene(a_sceneId, "Start", {}, true);
+			}
+			if (g_reader) {
+				std::vector<std::string> lines;
+				for (const auto& l : g_reader->CurrentAudio().lines) lines.push_back(l.text);
+				NoteStoppedLog(lines);
+			}
 			RE::BSTSmartPointer<RE::BSScript::IStackCallbackFunctor> callback(new StopCallback());
 			return CallScene(a_sceneId, "Stop", callback, true);
 		}
@@ -523,7 +668,6 @@ namespace
 	};
 
 	PhoneHost*   g_host = nullptr;
-	Reader::App* g_reader = nullptr;
 
 	int32_t OnEvent(void*, const StarPhoneEvent* a_ev)
 	{

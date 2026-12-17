@@ -1,3 +1,7 @@
+## Neu in 0.4.3
+
+- **Untertitel nach dem Stoppen**: Der Untertitel eines gestoppten Audiologs kam zurück, sobald ein NPC sprach. Der Reader löscht ihn jetzt auch beim Sprecher und blendet ihn sofort wieder aus, falls das Spiel eine Zeile des gestoppten Logs noch einmal zeigt (bis 15 Minuten nach dem Stoppen). Im Log steht dazu jeweils eine Zeile mit „subtitle:“.
+
 ## Neu in 0.4.2
 
 - **Ungeöffnet statt gelesen**: Logs, die du noch nie geöffnet hast, tragen jetzt ein durchgestrichenes Auge. Geöffnete Logs haben kein Symbol mehr und sind nicht mehr abgedunkelt.
