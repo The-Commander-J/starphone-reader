@@ -301,15 +301,72 @@ namespace
 		});
 	}
 
-	// the game shows a subtitle: one of the stopped log's lines goes again at once
+	// the last subtitle the game showed that was not the stopped log's: hiding a stale line hides it too, so it is
+	// shown again right after
+	std::mutex  g_otherLock;
+	std::string g_otherText, g_otherSpeaker;
+	bool        g_otherPlayer = false;
+	int64_t     g_otherAt = 0;
+	bool        g_resending = false;  // our own ShowSubtitleEvent going round
+
+	void ResendOtherSubtitle()
+	{
+		static std::string text, speaker;  // alive while the HUD copies them
+		bool               player = false;
+		{
+			std::lock_guard lk(g_otherLock);
+			if (g_otherText.empty() || SteadyMs() - g_otherAt > 2500) return;
+			text = g_otherText;
+			speaker = g_otherSpeaker;
+			player = g_otherPlayer;
+		}
+		auto* source = RE::ShowSubtitleEvent::Event::GetEventSource();
+		if (!source) return;
+		RE::ShowSubtitleEvent::Event ev;
+		ev.subtitleText = text.c_str();
+		ev.speakerName = speaker.c_str();
+		ev.isPlayer = player;
+		g_resending = true;
+		source->Notify(ev);
+		g_resending = false;
+		REX::INFO("subtitle: shown again \"{}\" ({})", std::string_view(text).substr(0, 60), speaker);
+	}
+
+	// a stale line of the stopped log: off the screen, and the other speaker's line back on (main thread)
+	void HideStaleSoon()
+	{
+		const auto tasks = SFSE::GetTaskInterface();
+		if (!tasks) return;
+		tasks->AddTask([]() {
+			if (!HideSubtitleSafe()) {
+				REX::WARN("subtitle: could not hide it");
+				return;
+			}
+			try {
+				ResendOtherSubtitle();
+			} catch (...) {
+				REX::WARN("subtitle: could not show the other line again");
+			}
+		});
+	}
+
+	// the game shows a subtitle: one of the stopped log's lines goes again at once, the others are remembered
 	class SubtitleWatch : public RE::BSTEventSink<RE::ShowSubtitleEvent::Event>
 	{
 	public:
 		RE::BSEventNotifyControl ProcessEvent(const RE::ShowSubtitleEvent::Event& a_event, RE::BSTEventSource<RE::ShowSubtitleEvent::Event>*) override
 		{
-			if (a_event.subtitleText && IsStoppedLine(a_event.subtitleText)) {
-				REX::INFO("subtitle: the stopped log's line came back (\"{}\"): hidden", std::string_view(a_event.subtitleText).substr(0, 60));
-				HideSubtitleSoon(false);
+			if (!a_event.subtitleText || g_resending) return RE::BSEventNotifyControl::kContinue;
+			if (IsStoppedLine(a_event.subtitleText)) {
+				REX::INFO("subtitle: the stopped log's line came back (\"{}\", {}): hidden", std::string_view(a_event.subtitleText).substr(0, 60),
+					a_event.speakerName ? a_event.speakerName : "?");
+				HideStaleSoon();
+			} else if (a_event.subtitleText[0]) {
+				std::lock_guard lk(g_otherLock);
+				g_otherText = a_event.subtitleText;
+				g_otherSpeaker = a_event.speakerName ? a_event.speakerName : "";
+				g_otherPlayer = a_event.isPlayer;
+				g_otherAt = SteadyMs();
 			}
 			return RE::BSEventNotifyControl::kContinue;
 		}

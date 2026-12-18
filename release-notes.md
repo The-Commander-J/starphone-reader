@@ -1,3 +1,7 @@
+## Neu in 0.4.4
+
+- **Untertitel anderer Sprecher bleiben**: Taucht eine Zeile eines gestoppten Audiologs wieder auf, blendet der Reader sie aus und zeigt danach den Untertitel des NPCs, der gerade spricht, sofort wieder an.
+
 ## Neu in 0.4.3
 
 - **Untertitel nach dem Stoppen**: Der Untertitel eines gestoppten Audiologs kam zurück, sobald ein NPC sprach. Der Reader löscht ihn jetzt auch beim Sprecher und blendet ihn sofort wieder aus, falls das Spiel eine Zeile des gestoppten Logs noch einmal zeigt (bis 15 Minuten nach dem Stoppen). Im Log steht dazu jeweils eine Zeile mit „subtitle:“.
