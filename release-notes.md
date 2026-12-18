@@ -1,3 +1,7 @@
+## Neu in 0.4.5
+
+- **Audiolog stoppen, neu gelöst**: Stopp hält das Audiolog jetzt zuerst an. Der gerade gesprochene Satz endet wie gewohnt mit seinem Untertitel, danach wird das Log beendet. So bleibt kein alter Untertitel mehr im Spiel hängen, und die Untertitel der NPCs werden nicht mehr angefasst. Die Versuche aus 0.4.2 bis 0.4.4 (Untertitel ausblenden und neu anzeigen) sind entfernt.
+
 ## Neu in 0.4.4
 
 - **Untertitel anderer Sprecher bleiben**: Taucht eine Zeile eines gestoppten Audiologs wieder auf, blendet der Reader sie aus und zeigt danach den Untertitel des NPCs, der gerade spricht, sofort wieder an.
