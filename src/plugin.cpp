@@ -184,7 +184,8 @@ namespace
 	// Scene.Stop() in the middle of a line leaves that line's subtitle behind in the game: it came back whenever
 	// someone spoke next, and hiding or re-showing it from outside only moved the problem. So Stop first pauses the
 	// scene (the line being spoken ends as it would anyway, no new one starts) and stops it once that line is over:
-	// when the game takes the subtitle away, at the latest after 20 seconds.
+	// when the game takes the subtitle away, at the latest after 20 seconds. Paused between two lines (no subtitle on the
+	// screen), it stops at once.
 
 	int64_t SteadyMs();
 	bool    CallScene(std::uint32_t a_id, const char* a_function, const RE::BSTSmartPointer<RE::BSScript::IStackCallbackFunctor>& a_callback, bool a_log,
@@ -192,20 +193,39 @@ namespace
 
 	std::atomic<std::uint32_t> g_stopPending{ 0 };  // a paused scene to stop when its line is over
 	std::atomic<int64_t>       g_pausedAt{ 0 };
+	std::atomic<bool>          g_subShowing{ false };  // a subtitle is on the screen (any speaker)
+	std::atomic<int64_t>       g_subShownAt{ 0 };
 
 	void StopPaused(const char* a_why)
 	{
 		const auto id = g_stopPending.exchange(0);
 		if (!id) return;
-		REX::INFO("scene {:08X}: the line is over ({}), stopping it", id, a_why);
+		REX::INFO("scene {:08X}: the line is over ({}, {} ms after the pause), stopping it", id, a_why, SteadyMs() - g_pausedAt.load());
 		CallScene(id, "Stop", {}, true);
 	}
+
+	// which subtitle is on the screen: so a pause between two lines stops at once, not after 20 s
+	class LineStartWatch : public RE::BSTEventSink<RE::ShowSubtitleEvent::Event>
+	{
+	public:
+		RE::BSEventNotifyControl ProcessEvent(const RE::ShowSubtitleEvent::Event& a_event, RE::BSTEventSource<RE::ShowSubtitleEvent::Event>*) override
+		{
+			g_subShowing.store(true);
+			g_subShownAt.store(SteadyMs());
+			if (g_stopPending.load()) {
+				const std::string_view text = a_event.subtitleText ? a_event.subtitleText : "";
+				REX::INFO("audio log: while paused, a subtitle shows ({} ms after the pause): \"{}\"", SteadyMs() - g_pausedAt.load(), text.substr(0, 60));
+			}
+			return RE::BSEventNotifyControl::kContinue;
+		}
+	};
 
 	class LineEndWatch : public RE::BSTEventSink<RE::HideSubtitleEvent::Event>
 	{
 	public:
 		RE::BSEventNotifyControl ProcessEvent(const RE::HideSubtitleEvent::Event&, RE::BSTEventSource<RE::HideSubtitleEvent::Event>*) override
 		{
+			g_subShowing.store(false);
 			// a moment after the pause: the subtitle that goes now is the one of the paused line
 			if (g_stopPending.load() && SteadyMs() - g_pausedAt.load() > 150) StopPaused("subtitle gone");
 			return RE::BSEventNotifyControl::kContinue;
@@ -217,12 +237,12 @@ namespace
 		static bool done = false;
 		if (done) return;
 		done = true;
-		static LineEndWatch watch;
+		static LineEndWatch  ends;
+		static LineStartWatch starts;
 		try {
-			if (auto* source = RE::HideSubtitleEvent::Event::GetEventSource()) {
-				source->RegisterSink(&watch);
-				REX::INFO("audio log: watching for line ends");
-			}
+			if (auto* source = RE::HideSubtitleEvent::Event::GetEventSource()) source->RegisterSink(&ends);
+			if (auto* source = RE::ShowSubtitleEvent::Event::GetEventSource()) source->RegisterSink(&starts);
+			REX::INFO("audio log: watching for line starts and ends");
 		} catch (...) {
 			REX::WARN("audio log: could not watch for line ends");
 		}
@@ -420,9 +440,19 @@ namespace
 			const auto before = g_stopPending.exchange(0);
 			if (before && before != a_sceneId) CallScene(before, "Stop", {}, true);
 			g_pausedAt.store(SteadyMs());
+			// nothing spoken right now (between two lines): no line to wait for, stop at once
+			if (!g_subShowing.load()) {
+				REX::INFO("scene {:08X}: no line on the screen, stopping it at once", a_sceneId);
+				return CallScene(a_sceneId, "Stop", {}, true);
+			}
+			REX::INFO("scene {:08X}: pausing, the line on the screen began {} ms ago", a_sceneId, SteadyMs() - g_subShownAt.load());
 			g_stopPending.store(a_sceneId);
 			std::thread([a_sceneId]() {
-				std::this_thread::sleep_for(std::chrono::seconds(20));
+				// a subtitle that went right at the pause is caught here; at the latest after 20 s
+				for (int i = 0; i < 80 && g_stopPending.load() == a_sceneId; ++i) {
+					std::this_thread::sleep_for(std::chrono::milliseconds(250));
+					if (g_stopPending.load() == a_sceneId && !g_subShowing.load()) StopPaused("no subtitle left");
+				}
 				if (g_stopPending.load() == a_sceneId) StopPaused("after 20 s");
 			}).detach();
 			return CallScene(a_sceneId, "Pause", {}, true, 1);

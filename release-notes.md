@@ -1,3 +1,7 @@
+## Neu in 0.4.6
+
+- **Audiolog stoppen zwischen zwei Sätzen**: Drückst du Stopp in einer Sprechpause, wird das Log jetzt sofort beendet statt erst nach 20 Sekunden. Läuft gerade ein Satz, spricht das Spiel ihn wie bisher zu Ende, danach ist Schluss. Im Log stehen dazu genauere Zeilen mit „audio log:“ und „scene“, damit wir lange Nachlaufzeiten besser nachvollziehen können.
+
 ## Neu in 0.4.5
 
 - **Audiolog stoppen, neu gelöst**: Stopp hält das Audiolog jetzt zuerst an. Der gerade gesprochene Satz endet wie gewohnt mit seinem Untertitel, danach wird das Log beendet. So bleibt kein alter Untertitel mehr im Spiel hängen, und die Untertitel der NPCs werden nicht mehr angefasst. Die Versuche aus 0.4.2 bis 0.4.4 (Untertitel ausblenden und neu anzeigen) sind entfernt.
