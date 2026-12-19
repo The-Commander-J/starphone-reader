@@ -50,6 +50,7 @@ jobs:
         with:
           name: StarPhoneReader
           path: out
+          retention-days: 3
 
       - name: release (main branch)
         # every build of main updates the release of the version in xmake.lua (the tag is made by the release)
